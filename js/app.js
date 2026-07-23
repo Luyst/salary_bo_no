@@ -5,9 +5,9 @@ const BRANCHES = {
   nui_thanh:  { label:'Núi Thành' },
 };
 
-function detectShift(vaoMin, raMin, branch) {
+function detectShift(vaoMin, raMin, branch, role) {
   if (vaoMin === null) return null;
-  if (branch === 'dong_da' && vaoMin < 7*60+30)
+  if (role === 'lam_banh' && branch === 'dong_da' && vaoMin < 7*60+30)
     return { name:'Bếp DD (7h–17h)', start:7*60, end:17*60, grace:3, lunchBreak:60 };
   if (vaoMin >= 15*60+30)
     return { name:'Ca 3 (17h–22h)', start:17*60, end:22*60, grace:3 };
@@ -16,8 +16,10 @@ function detectShift(vaoMin, raMin, branch) {
       return { name:'Ca 2+3 (13h–22h)', start:13*60, end:22*60, grace:3 };
     return { name:'Ca 2 (13h–18h)', start:13*60, end:18*60, grace:3 };
   }
+  if (raMin !== null && raMin >= 21*60)
+    return { name:'Ca 1+2+3 (8h–22h)', start:8*60, end:22*60, grace:3 };
   if (raMin !== null && raMin >= 17*60+30) {
-    if (branch === 'hung_vuong')
+    if (role === 'lam_banh' && branch === 'hung_vuong')
       return { name:'Bếp HV (8h–18h)', start:8*60, end:18*60, grace:3, lunchBreak:60 };
     return { name:'Ca 1+2 (8h–18h)', start:8*60, end:18*60, grace:3 };
   }
@@ -26,6 +28,7 @@ function detectShift(vaoMin, raMin, branch) {
 
 function countShifts(n) {
   if (!n) return 0;
+  if (n.includes('1+2+3')) return 3;
   return (n.includes('1+2') || n.includes('2+3')) ? 2 : 1;
 }
 
@@ -460,7 +463,7 @@ function calculate() {
         dateBonusNote = dateBonus.filter(db=>db.date===dateStr).map(db=>db.note).filter(Boolean).join(', ');
         // bonusAmt sẽ tính sau khi biết shiftCount (thưởng × số ca)
 
-        const shift=detectShift(vaoMin,raMin,br);
+        const shift=detectShift(vaoMin,raMin,br,role);
         if(shift){
           shiftName=shift.name; shiftCount=countShifts(shiftName);
           // Ca 2+3 (13h-22h) = 9h nhưng tính 2 ca × 5h = 10h
