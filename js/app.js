@@ -35,7 +35,7 @@ let allEmployeesData = [];
 let notificationState = {}, bonusState = {}, roleState = {}, wageState = {}, clockOutOverride = {};
 let dateBonus = []; // [{date, amount, note}]
 let currentEmpIndex = 0;
-let cloudSession = null, activePeriodId = null, saveDirty = false, saveInFlight = false, saveVersion = 0;
+let activePeriodId = null, saveDirty = false, saveInFlight = false, saveVersion = 0;
 
 // ═══ CLOUD WORKSPACE ═══════════════════════════════════
 function setSaveStatus(message, state='') {
@@ -139,36 +139,8 @@ async function saveNow() {
     setSaveStatus(`Lỗi lưu: ${error.message}`,'error');
   } finally { saveInFlight=false; }
 }
-async function signInWithGoogle() {
-  if (window.location.protocol==='file:') {
-    alert('Google đăng nhập cần chạy app qua http://localhost hoặc tên miền đã cấu hình, không mở trực tiếp file index.html.');
-    return;
-  }
-  try { await PayrollStore.signInWithGoogle(); }
-  catch (error) { console.error(error); alert(`Không thể đăng nhập Google: ${error.message}`); }
-}
-async function signOut() {
-  try { await PayrollStore.signOut(); }
-  catch (error) { console.error(error); alert(`Không thể đăng xuất: ${error.message}`); }
-}
-async function handleAuthState(session) {
-  cloudSession=session;
-  const wall=document.getElementById('auth-wall');
-  const logout=document.getElementById('logout-btn');
-  const userLabel=document.getElementById('cloud-user');
-  const periodSelector=document.getElementById('period-selector');
-  const newPeriod=document.getElementById('new-period-name');
-  const newPeriodBtn=document.getElementById('new-period-btn');
-  if (!session) {
-    activePeriodId=null; saveDirty=false;
-    wall.hidden=false; logout.hidden=true; userLabel.textContent='Chưa đăng nhập';
-    periodSelector.disabled=true; newPeriod.disabled=true; newPeriodBtn.disabled=true;
-    setSaveStatus('Đăng nhập để lưu dữ liệu');
-    return;
-  }
-  wall.hidden=true; logout.hidden=false;
-  userLabel.textContent=session.user.email||'Đã đăng nhập Google';
-  periodSelector.disabled=false; newPeriod.disabled=false; newPeriodBtn.disabled=false;
+async function initCloud() {
+  if (!window.PayrollStore) { setSaveStatus('Không tải được kho dữ liệu','error'); return; }
   try {
     const periods=await refreshPeriods();
     setSaveStatus(periods.length?'Chọn một kỳ lương để tiếp tục':'Tạo kỳ lương đầu tiên');
@@ -176,12 +148,6 @@ async function handleAuthState(session) {
     console.error(error);
     setSaveStatus(`Không kết nối được dữ liệu: ${error.message}`,'error');
   }
-}
-async function initCloud() {
-  if (!window.PayrollStore) { setSaveStatus('Không tải được Supabase','error'); return; }
-  const session=await PayrollStore.getSession();
-  await handleAuthState(session);
-  PayrollStore.onAuthStateChange((_event,nextSession)=>{ handleAuthState(nextSession); });
   setInterval(()=>{ if (saveDirty) saveNow(); },5000);
   document.addEventListener('keydown',event=>{
     if ((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s') { event.preventDefault(); saveNow(); }

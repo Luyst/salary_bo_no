@@ -112,18 +112,10 @@
     .db-chip .db-del{background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:14px;line-height:1;padding:0 0 0 2px;transition:color .2s}
     .db-chip .db-del:hover{color:var(--red)}
     .db-empty{font-size:12px;color:var(--text-muted)}
-    .header-spacer{margin-left:auto}
-    .cloud-user{font-size:11px;color:var(--text-muted);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .cloud-btn{padding:7px 12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);border-radius:6px;font-family:'Inter',sans-serif;font-size:11px;font-weight:600;cursor:pointer}
-    .cloud-btn:hover{border-color:var(--caramel);color:var(--caramel)}
     .workspace-row{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
     .workspace-row .field{min-width:180px;flex:1}
     .save-status{font-size:11px;color:var(--text-muted);align-self:center;padding-bottom:8px}
     .save-status.saved{color:var(--green)}.save-status.error{color:var(--red)}
-    .auth-wall{position:fixed;inset:0;z-index:1000;background:rgba(17,24,39,.62);display:flex;align-items:center;justify-content:center;padding:20px}
-    .auth-card{width:min(420px,100%);background:var(--surface);border-radius:14px;padding:30px;box-shadow:0 18px 50px rgba(0,0,0,.25);text-align:center}
-    .auth-card .auth-icon{font-size:34px;margin-bottom:10px}.auth-card h2{font-family:'Playfair Display',serif;color:var(--caramel);margin-bottom:8px}.auth-card p{color:var(--text-muted);line-height:1.6;margin-bottom:20px}
-    .google-btn{width:100%;padding:11px 16px;border:1px solid var(--border-light);background:#fff;border-radius:7px;font-family:'Inter',sans-serif;font-weight:600;cursor:pointer}.google-btn:hover{border-color:var(--caramel)}
     @media(max-width:900px){.branch-grid,.sum-grid{grid-template-columns:1fr 1fr}.final-box{flex-direction:column;text-align:center}}
   </style>
 </head>
@@ -131,28 +123,16 @@
 <header>
   <div class="logo">🥐</div>
   <div><h1>Bảng Tính Lương</h1><p>Tiệm Bánh · 3 Chi Nhánh · Ca Linh Hoạt</p></div>
-  <div class="header-spacer"></div>
-  <span class="cloud-user" id="cloud-user">Chưa đăng nhập</span>
-  <button class="cloud-btn" id="logout-btn" type="button" onclick="signOut()" hidden>Đăng xuất</button>
 </header>
-
-<div class="auth-wall" id="auth-wall">
-  <div class="auth-card">
-    <div class="auth-icon">🥐</div>
-    <h2>Lưu bảng lương an toàn</h2>
-    <p>Đăng nhập với Google để tạo và tiếp tục các kỳ lương của riêng bạn.</p>
-    <button class="google-btn" id="google-login-btn" type="button" onclick="signInWithGoogle()">Tiếp tục với Google</button>
-  </div>
-</div>
 
 <div class="app">
   <div class="panel">
     <div class="panel-title">☁️ Kỳ Lương Đang Làm</div>
     <div class="workspace-row">
-      <div class="field"><label>Chọn kỳ lương</label><select id="period-selector" class="inp" onchange="changePeriod()" disabled><option value="">Đăng nhập để chọn kỳ</option></select></div>
-      <div class="field"><label>Tạo kỳ mới</label><input type="text" id="new-period-name" class="inp" placeholder="VD: Tháng 7/2026" disabled></div>
-      <button class="calc-btn" id="new-period-btn" type="button" onclick="createPeriod()" disabled>+ Tạo kỳ</button>
-      <div class="save-status" id="save-status">Chưa đăng nhập</div>
+      <div class="field"><label>Chọn kỳ lương</label><select id="period-selector" class="inp" onchange="changePeriod()"><option value="">Chọn kỳ lương</option></select></div>
+      <div class="field"><label>Tạo kỳ mới</label><input type="text" id="new-period-name" class="inp" placeholder="VD: Tháng 7/2026"></div>
+      <button class="calc-btn" id="new-period-btn" type="button" onclick="createPeriod()">+ Tạo kỳ</button>
+      <div class="save-status" id="save-status">Đang kết nối dữ liệu</div>
     </div>
   </div>
   <!-- BRANCH UPLOADS -->

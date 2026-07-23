@@ -3,7 +3,7 @@
 
 create table if not exists public.payroll_periods (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  user_id uuid default auth.uid() references auth.users(id) on delete cascade,
   name text not null check (char_length(trim(name)) between 1 and 80),
   snapshot jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
@@ -13,7 +13,12 @@ create table if not exists public.payroll_periods (
 
 alter table public.payroll_periods enable row level security;
 
-grant select, insert, update, delete on table public.payroll_periods to authenticated;
+grant select, insert, update, delete on table public.payroll_periods to anon, authenticated;
+
+create policy "Anyone can manage payroll periods without sign-in"
+on public.payroll_periods for all to anon
+using (true)
+with check (true);
 
 create policy "Users can read their own payroll periods"
 on public.payroll_periods for select to authenticated

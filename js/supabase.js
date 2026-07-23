@@ -3,38 +3,9 @@
 const SUPABASE_URL = 'https://ytuqyvqlnqacixrvusov.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_8k3Bb4IWDoXBWrXxTgmEyA_2ncK4CdW';
 
-const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  auth: {
-    persistSession: true,
-    autoRefreshToken: true,
-    detectSessionInUrl: true,
-  },
-});
+const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 
 window.PayrollStore = {
-  async getSession() {
-    const { data, error } = await supabaseClient.auth.getSession();
-    if (error) throw error;
-    return data.session;
-  },
-
-  async signInWithGoogle() {
-    const { error } = await supabaseClient.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: `${window.location.origin}${window.location.pathname}` },
-    });
-    if (error) throw error;
-  },
-
-  async signOut() {
-    const { error } = await supabaseClient.auth.signOut();
-    if (error) throw error;
-  },
-
-  onAuthStateChange(callback) {
-    return supabaseClient.auth.onAuthStateChange(callback);
-  },
-
   async listPeriods() {
     const { data, error } = await supabaseClient
       .from('payroll_periods')

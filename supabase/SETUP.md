@@ -1,11 +1,5 @@
-# Supabase + Google setup
+# Supabase setup without sign-in
 
-1. In Supabase Dashboard, open **SQL Editor** and run `schema.sql`.
-2. In Google Cloud Console, create a **Web application** OAuth client.
-   - Add the deployed app origin and local development origin, for example `http://localhost:3000`, to **Authorized JavaScript origins**.
-   - Add `https://ytuqyvqlnqacixrvusov.supabase.co/auth/v1/callback` to **Authorized redirect URIs**.
-3. In Supabase Dashboard > Authentication > Providers > Google, enable Google and paste the OAuth Client ID and Client Secret.
-4. In Supabase Dashboard > Authentication > URL Configuration, add every app URL to the redirect allow list. Set the production URL as Site URL.
-5. Serve the app from an HTTP(S) origin; Google OAuth will not work when opening `index.html` directly with `file://`.
+Run `schema.sql` in Supabase Dashboard > SQL Editor, or execute it through the Supabase CLI. The app stores payroll periods directly with its public key and does not use Authentication.
 
-The public Supabase URL and publishable key are intentionally used in `js/supabase.js`. Do not add a service-role key to browser code.
+Because this is a browser app with no sign-in, anyone who has the deployed app URL can read, create, edit, and delete its payroll periods. Do not use this mode for sensitive or shared data.
