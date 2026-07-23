@@ -5,8 +5,16 @@ const BRANCHES = {
   nui_thanh:  { label:'Núi Thành' },
 };
 
-function detectShift(vaoMin, raMin, branch, role) {
+function detectShift(vaoMin, raMin, branch, role, sessions=[]) {
   if (vaoMin === null) return null;
+  // Nui Thanh can contain multiple check-in/out pairs for one day. Keep the
+  // midday gap out of payroll when a salesperson works the first and third shift.
+  if (role === 'ban_hang' && sessions.length >= 2) {
+    const hasFirstShift=sessions.some(s=>toMin(s.vao)<=9*60+30 && toMin(s.ra)<=14*60);
+    const hasThirdShift=sessions.some(s=>toMin(s.vao)>=15*60+30 && toMin(s.ra)>=21*60);
+    if (hasFirstShift && hasThirdShift)
+      return { name:'Ca 1+3 (8h–13h, 17h–22h)', start:8*60, end:22*60, grace:3, paidMins:600 };
+  }
   if (role === 'lam_banh' && branch === 'dong_da' && vaoMin < 7*60+30)
     return { name:'Bếp DD (7h–17h)', start:7*60, end:17*60, grace:3, lunchBreak:60 };
   if (vaoMin >= 15*60+30)
@@ -29,7 +37,7 @@ function detectShift(vaoMin, raMin, branch, role) {
 function countShifts(n) {
   if (!n) return 0;
   if (n.includes('1+2+3')) return 3;
-  return (n.includes('1+2') || n.includes('2+3')) ? 2 : 1;
+  return (n.includes('1+2') || n.includes('1+3') || n.includes('2+3')) ? 2 : 1;
 }
 
 // ═══ STATE ═══════════════════════════════════════════
@@ -328,10 +336,14 @@ function parseSheetNuiThanh(raw, fallback) {
     if (!r || r[0]==null) continue;
     const dateStr = mdYYYYtoDateStr(str(r[0]).trim());
     if (!dateStr) continue;
+    const sessions=[[r[2],r[3]],[r[4],r[5]],[r[6],r[7]]]
+      .map(([vao,ra])=>({vao:parseTime(vao),ra:parseTime(ra)}))
+      .filter(s=>s.vao&&s.ra);
     rows.push({
       dateStr, thu:str(r[1]),
-      vao: parseTime(firstNE(r[2],r[4],r[6])),
-      ra:  parseTime(lastNE(r[3],r[5],r[7])),
+      vao: sessions[0]?.vao||parseTime(firstNE(r[2],r[4],r[6])),
+      ra: sessions[sessions.length-1]?.ra||parseTime(lastNE(r[3],r[5],r[7])),
+      sessions,
       kyHieu: str(r[17])
     });
   }
@@ -463,12 +475,12 @@ function calculate() {
         dateBonusNote = dateBonus.filter(db=>db.date===dateStr).map(db=>db.note).filter(Boolean).join(', ');
         // bonusAmt sẽ tính sau khi biết shiftCount (thưởng × số ca)
 
-        const shift=detectShift(vaoMin,raMin,br,role);
+        const shift=detectShift(vaoMin,raMin,br,role,row.sessions||[]);
         if(shift){
           shiftName=shift.name; shiftCount=countShifts(shiftName);
           // Ca 2+3 (13h-22h) = 9h nhưng tính 2 ca × 5h = 10h
           // Bếp trừ 1h nghỉ trưa → tính 9h tiêu chuẩn; Ca 2+3 giữ nguyên
-          expectedSalaryWage=shiftName.includes('2+3')?shiftCount*5*wageHour:((shift.end-shift.start)/60-(shift.lunchBreak||0)/60)*wageHour;
+          expectedSalaryWage=(shift.paidMins||0)>0 ? shift.paidMins/60*wageHour : shiftName.includes('2+3')?shiftCount*5*wageHour:((shift.end-shift.start)/60-(shift.lunchBreak||0)/60)*wageHour;
           totalExpectedSalary+=expectedSalaryWage; perBranch[br].expectedSalary+=expectedSalaryWage;
 
           const allowed=shift.start+shift.grace;
@@ -545,7 +557,8 @@ function calculate() {
           const payRaMin=isBanHangNormal ? Math.min(raMin,shift.end) : raMin;
           const payMinsRaw=Math.max(0,Math.round(payRaMin-payVaoMin));
           // Ca 2+3: +60phút bù overlap; Bếp: trừ 1h nghỉ trưa
-          const payMins=shiftName.includes('2+3')?payMinsRaw+60:Math.max(0,payMinsRaw-(shift&&shift.lunchBreak||0));
+          const payMins=(shift&&shift.paidMins)|| (shiftName.includes('2+3')?payMinsRaw+60:Math.max(0,payMinsRaw-(shift&&shift.lunchBreak||0)));
+          if (shift&&shift.paidMins) workedMins=shift.paidMins;
           baseWage=(payMins/60)*wageHour;
           totalBase+=baseWage;
         }
