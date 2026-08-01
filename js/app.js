@@ -43,26 +43,33 @@ function countShifts(n) {
 // ═══ STATE ═══════════════════════════════════════════
 let branchRaw = { dong_da:[], hung_vuong:[], nui_thanh:[] };
 let allEmployeesData = [];
-let notificationState = {}, bonusState = {}, roleState = {}, wageState = {}, clockOutOverride = {};
-let dateBonus = []; // [{date, amount, note}]
+let notificationState = {}, bonusState = {}, roleState = {}, wageState = {}, clockOutOverride = {}, clockInOverride = {};
+let dateBonus = []; // [{date, amount, note, holiday}]
 let currentEmpIndex = 0;
-let activePeriodId = null, saveDirty = false, saveInFlight = false, saveVersion = 0;
 
-// ═══ CLOUD WORKSPACE ═══════════════════════════════════
+// ═══ LOCAL WORKSPACE (localStorage) ════════════════════
+const STORAGE_KEY='tinh_luong_workspace';
+const BR_KEY={dong_da:'dd',hung_vuong:'hv',nui_thanh:'nt'};
+
 function setSaveStatus(message, state='') {
   const el=document.getElementById('save-status');
   if (!el) return;
   el.className=`save-status ${state}`;
   el.textContent=message;
 }
+// Mọi thay đổi được lưu ngay vào localStorage của máy này
 function markDirty() {
-  saveDirty=true;
-  saveVersion++;
-  if (activePeriodId) setSaveStatus('Có thay đổi chưa lưu');
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(captureSnapshot()));
+    setSaveStatus(`Đã lưu vào máy lúc ${new Date().toLocaleTimeString('vi-VN')}`,'saved');
+  } catch (error) {
+    console.error(error);
+    setSaveStatus(`Lỗi lưu: ${error.message}`,'error');
+  }
 }
 function captureSnapshot() {
   return {
-    version: 1,
+    version: 2,
     branchRaw,
     dateBonus,
     notificationState,
@@ -70,6 +77,7 @@ function captureSnapshot() {
     roleState,
     wageState,
     clockOutOverride,
+    clockInOverride,
     currentEmpIndex,
     defaultWage: document.getElementById('default-wage').value,
   };
@@ -82,8 +90,10 @@ function restoreSnapshot(snapshot={}) {
   roleState=snapshot.roleState||{};
   wageState=snapshot.wageState||{};
   clockOutOverride=snapshot.clockOutOverride||{};
+  clockInOverride=snapshot.clockInOverride||{};
   document.getElementById('default-wage').value=snapshot.defaultWage||22000;
   renderDateBonusList();
+  updateAllZoneStatuses();
   const all=[...branchRaw.dong_da,...branchRaw.hung_vuong,...branchRaw.nui_thanh];
   if (all.length) rebuildAndCalculate(snapshot.currentEmpIndex||0);
   else {
@@ -94,77 +104,51 @@ function restoreSnapshot(snapshot={}) {
     document.getElementById('empty-note').style.display='block';
   }
 }
-async function refreshPeriods(selectId=activePeriodId) {
-  const periods=await PayrollStore.listPeriods();
-  const selector=document.getElementById('period-selector');
-  selector.innerHTML='<option value="">Chọn kỳ lương</option>'+periods.map(p=>`<option value="${p.id}">${p.name}</option>`).join('');
-  selector.value=selectId||'';
-  return periods;
-}
-async function createPeriod() {
-  const input=document.getElementById('new-period-name');
-  const name=input.value.trim();
-  if (!name) { alert('Nhập tên kỳ lương, ví dụ: Tháng 7/2026'); return; }
+function initLocal() {
   try {
-    if (activePeriodId) await saveNow();
-    const period=await PayrollStore.createPeriod(name,captureSnapshot());
-    activePeriodId=period.id;
-    saveDirty=false;
-    input.value='';
-    await refreshPeriods(activePeriodId);
-    setSaveStatus(`Đã tạo ${period.name}`,'saved');
+    const raw=localStorage.getItem(STORAGE_KEY);
+    if (raw) { restoreSnapshot(JSON.parse(raw)); setSaveStatus('Đã khôi phục dữ liệu đã lưu trên máy','saved'); }
+    else setSaveStatus('Dữ liệu sẽ tự lưu vào máy này');
   } catch (error) {
     console.error(error);
-    setSaveStatus(`Không tạo được kỳ: ${error.message}`,'error');
+    setSaveStatus(`Không đọc được dữ liệu đã lưu: ${error.message}`,'error');
   }
-}
-async function changePeriod() {
-  const id=document.getElementById('period-selector').value;
-  if (!id || id===activePeriodId) return;
-  try {
-    if (activePeriodId) await saveNow();
-    setSaveStatus('Đang tải kỳ lương...');
-    const period=await PayrollStore.loadPeriod(id);
-    activePeriodId=period.id;
-    restoreSnapshot(period.snapshot);
-    saveDirty=false;
-    setSaveStatus(`Đã tải ${period.name}`,'saved');
-  } catch (error) {
-    console.error(error);
-    setSaveStatus(`Không tải được kỳ: ${error.message}`,'error');
-  }
-}
-async function saveNow() {
-  if (!activePeriodId || !saveDirty || saveInFlight) return;
-  saveInFlight=true;
-  const version=saveVersion;
-  try {
-    setSaveStatus('Đang lưu...');
-    const saved=await PayrollStore.savePeriod(activePeriodId,captureSnapshot());
-    if (version===saveVersion) {
-      saveDirty=false;
-      setSaveStatus(`Đã lưu ${new Date(saved.updated_at).toLocaleTimeString('vi-VN')}`,'saved');
-    }
-  } catch (error) {
-    console.error(error);
-    setSaveStatus(`Lỗi lưu: ${error.message}`,'error');
-  } finally { saveInFlight=false; }
-}
-async function initCloud() {
-  if (!window.PayrollStore) { setSaveStatus('Không tải được kho dữ liệu','error'); return; }
-  try {
-    const periods=await refreshPeriods();
-    setSaveStatus(periods.length?'Chọn một kỳ lương để tiếp tục':'Tạo kỳ lương đầu tiên');
-  } catch (error) {
-    console.error(error);
-    setSaveStatus(`Không kết nối được dữ liệu: ${error.message}`,'error');
-  }
-  setInterval(()=>{ if (saveDirty) saveNow(); },5000);
   document.addEventListener('keydown',event=>{
-    if ((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s') { event.preventDefault(); saveNow(); }
+    if ((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s') { event.preventDefault(); markDirty(); }
   });
   document.getElementById('default-wage').addEventListener('change',()=>{ calculate(); markDirty(); });
 }
+function resetWorkspace() {
+  if (!confirm('Xóa toàn bộ dữ liệu phiên làm việc này (file đã tải, thưởng, lương/giờ, giờ nhập tay...) để bắt đầu mới?')) return;
+  localStorage.removeItem(STORAGE_KEY);
+  branchRaw={ dong_da:[], hung_vuong:[], nui_thanh:[] };
+  allEmployeesData=[];
+  dateBonus=[];
+  notificationState={}; bonusState={}; roleState={}; wageState={}; clockOutOverride={}; clockInOverride={};
+  currentEmpIndex=0;
+  document.getElementById('default-wage').value=22000;
+  document.getElementById('emp-selector').innerHTML='';
+  document.getElementById('calc-btn').disabled=true;
+  document.getElementById('results').style.display='none';
+  document.getElementById('overview-panel').style.display='none';
+  document.getElementById('empty-note').style.display='block';
+  Object.values(BR_KEY).forEach(k=>{ document.getElementById('file-'+k).value=''; });
+  renderDateBonusList();
+  updateAllZoneStatuses();
+  setSaveStatus('Đã xóa — bắt đầu phiên mới');
+}
+// Đồng bộ ô upload với dữ liệu đang có (kể cả sau khi khôi phục/xóa phiên)
+function updateZoneStatus(branch, failedNames=[]) {
+  const key=BR_KEY[branch];
+  const zone=document.getElementById('drop-'+key);
+  const statusEl=document.getElementById('status-'+key);
+  const n=branchRaw[branch].length;
+  zone.classList.toggle('has-file',n>0);
+  let text=n>0?`✓ ${n} NV`:'';
+  if (failedNames.length) text+=(text?' · ':'')+`⚠ Không đọc được: ${failedNames.join(', ')}`;
+  statusEl.textContent=text;
+}
+function updateAllZoneStatuses(){ Object.keys(BR_KEY).forEach(b=>updateZoneStatus(b)); }
 
 // ─ Date Bonus ─
 function normalizeDateStr(raw) {
@@ -182,12 +166,13 @@ function addDateBonus() {
   const rawDt = (document.getElementById('db-date').value||'').trim();
   const amt = parseFloat(document.getElementById('db-amount').value)||0;
   const nt  = (document.getElementById('db-note').value||'').trim();
+  const holiday = document.getElementById('db-holiday').checked;
   if (!rawDt || !amt) { alert('Nhập ngày và số tiền'); return; }
   const dt = normalizeDateStr(rawDt);
   if (!dt) { alert('Ngày không hợp lệ. Nhập dạng DD/MM/YYYY\nVí dụ: 8/3/2025 hoặc 08/03/2025'); return; }
   // Cập nhật input hiển thị ngày đã chuẩn hóa
   document.getElementById('db-date').value = dt;
-  dateBonus.push({date:dt, amount:amt, note:nt});
+  dateBonus.push({date:dt, amount:amt, note:nt, holiday});
   document.getElementById('db-amount').value='';
   document.getElementById('db-note').value='';
   renderDateBonusList();
@@ -208,7 +193,8 @@ function renderDateBonusList() {
     <div class="db-chip">
       <span class="db-dt">${db.date}</span>
       <span class="db-amt">+${fmtMoney(db.amount)}</span>
-      <span class="db-nt">${db.note||'—'}</span>
+      ${db.holiday?'<span title="Áp dụng luật OT ngày lễ">🏮 Lễ</span>':''}
+      <span class="db-nt">${escHtml(db.note||'—')}</span>
       <button class="db-del" onclick="removeDateBonus(${i})">&#215;</button>
     </div>`).join('');
 }
@@ -232,6 +218,16 @@ function setClockOut(name, date, timeStr) {
   calculate();
   markDirty();
 }
+function setClockIn(name, date, timeStr) {
+  const key = name+'|'+date;
+  if (!timeStr) { delete clockInOverride[key]; }
+  else {
+    const [h,m] = timeStr.split(':').map(Number);
+    clockInOverride[key] = {h,m,s:0};
+  }
+  calculate();
+  markDirty();
+}
 
 // ═══ DROP ZONES ══════════════════════════════════════
 function setupZone(zoneId, inputId, branch) {
@@ -245,13 +241,13 @@ function setupZone(zoneId, inputId, branch) {
 setupZone('drop-dd','file-dd','dong_da');
 setupZone('drop-hv','file-hv','hung_vuong');
 setupZone('drop-nt','file-nt','nui_thanh');
-initCloud();
+initLocal();
 
 // ═══ PROCESS FILES ════════════════════════════════════
 function processFiles(files, branch) {
-  const statusEl = document.getElementById('status-'+{dong_da:'dd',hung_vuong:'hv',nui_thanh:'nt'}[branch]);
   const promises = Array.from(files).map(file => new Promise(resolve => {
     const reader = new FileReader();
+    reader.onerror = () => resolve({name:file.name, parsed:null});
     reader.onload = e => {
       try {
         const wb = XLSX.read(e.target.result, {type:'array',cellDates:false});
@@ -260,18 +256,20 @@ function processFiles(files, branch) {
         const parsed = branch==='hung_vuong' ? parseSheetHungVuong(raw,file.name)
                      : branch==='nui_thanh'  ? parseSheetNuiThanh(raw,file.name)
                      : parseSheetDongDa(raw,file.name);
-        if (parsed) { parsed.branch = branch; resolve(parsed); } else resolve(null);
-      } catch(err) { console.error(err); resolve(null); }
+        resolve({name:file.name, parsed:(parsed&&parsed.rows.length>0)?parsed:null});
+      } catch(err) { console.error(err); resolve({name:file.name, parsed:null}); }
     };
     reader.readAsArrayBuffer(file);
   }));
   Promise.all(promises).then(results => {
-    const valid = results.filter(r => r && r.rows.length > 0);
-    branchRaw[branch] = valid;
-    const zone = document.getElementById('drop-'+{dong_da:'dd',hung_vuong:'hv',nui_thanh:'nt'}[branch]);
-    zone.classList.add('has-file');
-    if (statusEl) statusEl.textContent = valid.length > 0 ? `✓ ${files.length} file · ${valid.length} NV` : '⚠ Không đọc được';
-    rebuildAndCalculate();
+    const valid = results.filter(r => r.parsed).map(r => { r.parsed.branch = branch; return r.parsed; });
+    const failed = results.filter(r => !r.parsed).map(r => r.name);
+    // Cộng dồn vào dữ liệu đang có: file mới của cùng nhân viên thay bản cũ, NV khác giữ nguyên
+    const newNames = new Set(valid.map(v => v.empName.trim().toLowerCase()));
+    branchRaw[branch] = branchRaw[branch].filter(e => !newNames.has(e.empName.trim().toLowerCase())).concat(valid);
+    updateZoneStatus(branch, failed);
+    document.getElementById('file-'+BR_KEY[branch]).value='';
+    rebuildAndCalculate(currentEmpIndex);
     markDirty();
   });
 }
@@ -282,7 +280,7 @@ function rebuildAndCalculate(selectedIndex=0) {
   allEmployeesData = mergeEmployees(all);
   document.getElementById('calc-btn').disabled = false;
   const sel = document.getElementById('emp-selector');
-  sel.innerHTML = allEmployeesData.map((e,i) => `<option value="${i}">${e.empName}</option>`).join('');
+  sel.innerHTML = allEmployeesData.map((e,i) => `<option value="${i}">${escHtml(e.empName)}</option>`).join('');
   currentEmpIndex=Math.min(Math.max(0,selectedIndex),allEmployeesData.length-1);
   sel.value=currentEmpIndex;
   calculate();
@@ -291,12 +289,20 @@ function rebuildAndCalculate(selectedIndex=0) {
 // ═══ PARSERS ══════════════════════════════════════════
 function parseSheetDongDa(raw, fallback) {
   const empName = extractEmpName(raw, fallback);
+  // Một số file xuất ra bị lệch 1 cột (ngày nằm ở cột B thay vì A) — dò cột chứa ngày
+  let off = 0;
+  outer: for (const r of raw) {
+    if (!r) continue;
+    for (let j=0; j<=1; j++) {
+      if (r[j]!=null && /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(str(r[j]))) { off=j; break outer; }
+    }
+  }
   const rows = [];
   for (const r of raw) {
-    if (!r || r[0]==null) continue;
-    const dateStr = toDateStr(r[0]);
+    if (!r || r[off]==null) continue;
+    const dateStr = toDateStr(r[off]);
     if (!dateStr) continue;
-    rows.push({ dateStr, thu:str(r[1]), vao:parseTime(r[2]), ra:parseTime(r[3]), kyHieu:str(r[17]) });
+    rows.push({ dateStr, thu:str(r[off+1]), vao:parseTime(r[off+2]), ra:parseTime(r[off+3]), kyHieu:str(r[off+17]) });
   }
   return { empName, rows };
 }
@@ -379,13 +385,27 @@ function stripPhongBan(s) {
 function toDateStr(v) {
   if(v==null) return '';
   const s=str(v);
-  if(/^\d{2}\/\d{2}\/\d{4}$/.test(s)) return s;
-  if(/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(s)) return mdYYYYtoDateStr(s);
+  // Máy Đống Đa xuất "05/03/2026" (đủ 2 chữ số) = DD/MM; dạng viết gọn "3/5/2026" = M/D (kiểu Núi Thành)
+  if(/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(s)){
+    const p=s.split('/');
+    let d,m;
+    const y=+p[2];
+    if(/^\d{2}\/\d{2}\//.test(s)){ d=+p[0]; m=+p[1]; } else { m=+p[0]; d=+p[1]; }
+    if(m>12&&d<=12){ const t=d; d=m; m=t; } // format ngược với dự đoán — tự đảo lại
+    if(d<1||d>31||m<1||m>12) return '';
+    return `${String(d).padStart(2,'0')}/${String(m).padStart(2,'0')}/${y}`;
+  }
   if(!isNaN(v)&&v>1&&v<200000){ try{ const dt=XLSX.SSF.parse_date_code(Math.floor(v)); if(dt&&dt.y>2000) return `${String(dt.d).padStart(2,'0')}/${String(dt.m).padStart(2,'0')}/${dt.y}`; }catch{} }
   return '';
 }
 function serialToDateStr(n){ try{const dt=XLSX.SSF.parse_date_code(n);if(dt&&dt.y>2000)return `${String(dt.d).padStart(2,'0')}/${String(dt.m).padStart(2,'0')}/${dt.y}`;}catch{} return '';}
-function mdYYYYtoDateStr(s){ const p=s.split('/'); if(p.length!==3)return ''; const[m,d,y]=[+p[0],+p[1],+p[2]]; if(isNaN(m)||isNaN(d)||isNaN(y))return ''; return `${String(d).padStart(2,'0')}/${String(m).padStart(2,'0')}/${y}`; }
+function mdYYYYtoDateStr(s){
+  const p=s.split('/'); if(p.length!==3)return '';
+  let[m,d,y]=[+p[0],+p[1],+p[2]]; if(isNaN(m)||isNaN(d)||isNaN(y))return '';
+  if(m>12&&d<=12){ const t=m; m=d; d=t; } // file ghi D/M thay vì M/D — tự đảo lại
+  if(d<1||d>31||m<1||m>12) return '';
+  return `${String(d).padStart(2,'0')}/${String(m).padStart(2,'0')}/${y}`;
+}
 
 function parseTime(v) {
   if(v==null||v==='') return null;
@@ -400,6 +420,9 @@ function fmtTime(t){ return t?String(t.h).padStart(2,'0')+':'+String(t.m).padSta
 function fmtMoney(n){ return Math.round(n||0).toLocaleString('vi-VN')+' ₫'; }
 function parseDateMs(s){ const[d,mo,y]=s.split('/').map(Number); return new Date(y,mo-1,d).getTime(); }
 function escJs(s){ return s.replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
+function escHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
+// Cho chuỗi nằm trong 'chuỗi JS' bên trong thuộc tính HTML (onclick="fn('...')")
+function escAttr(s){ return escHtml(escJs(s)); }
 
 // Keep every salary view on the same per-day formula.
 function getEarlyDeduct(row) {
@@ -438,27 +461,28 @@ function calculate() {
     const wageHour = wageState[emp.empName]??defaultWage;
     const wageMin  = wageHour/60;
     const role=roleState[emp.empName]||defaultRole;
-    let totalBase=0,totalPenalty3k=0,totalBonusExtra=0,totalShifts=0;
+    let totalPenalty3k=0,totalBonusExtra=0,totalShifts=0;
     let workDays=0,lateDays=0,earlyDays=0,otDays=0;
-    let totalOTEarnings=0,totalOTPremium=0,totalLateDeduct=0,totalExpectedSalary=0;
-    const perBranch={};
+    let totalOTEarnings=0,totalLateDeduct=0,totalExpectedSalary=0;
     emp.processedRows=[];
 
     emp.rows.forEach(row => {
       const {dateStr,thu,kyHieu,branch}=row;
-      const isHoliday = dateBonus.some(db => db.date === dateStr);
+      // Chỉ mục có tick "Ngày lễ" mới đổi luật OT; thưởng thường chỉ cộng tiền
+      const isHoliday = dateBonus.some(db => db.date === dateStr && db.holiday);
       let {vao,ra}=row;
       const br=branch||'dong_da';
       const notiKey=emp.empName+'|'+dateStr;
       const manualBonus=bonusState[notiKey]||0;
       const overrideRa=clockOutOverride[notiKey];
-      if(!perBranch[br]) perBranch[br]={shifts:0,otEarnings:0,otPremium:0,lateDeduct:0,bonusExtra:0,penalty3k:0,expectedSalary:0,workDays:0};
+      const overrideVao=clockInOverride[notiKey];
 
-      // Apply clock-out override if vao exists but ra missing
+      // Giờ nhập tay cho ngày quên chấm vào/ra
       if(vao&&!ra&&overrideRa) ra=overrideRa;
+      if(!vao&&ra&&overrideVao) vao=overrideVao;
 
       const vaoMin=toMin(vao), raMin=toMin(ra);
-      let workedMins=0,lateMins=0,lateFromStart=0,diffFromEnd=0,baseWage=0,pLate3k=0,adjust=0;
+      let workedMins=0,lateMins=0,lateFromStart=0,diffFromEnd=0,baseWage=0,pLate3k=0;
       let shiftCount=0,otEarnings=0,lateDeductMoney=0,expectedSalaryWage=0;
       let statusBadge='',statusLabel='',shiftName='',ghuchu='';
       let dateBonusAmt=0,dateBonusNote='',bonusAmt=0;
@@ -467,8 +491,10 @@ function calculate() {
         statusBadge='vang'; statusLabel=kyHieu==='V'?'Vắng':(kyHieu||'—');
       } else if(vao&&!ra){
         statusBadge='warn'; statusLabel='Thiếu giờ ra'; ghuchu='⚠️ Nhập giờ ra để tính';
+      } else if(!vao&&ra){
+        statusBadge='warn'; statusLabel='Thiếu giờ vào'; ghuchu='⚠️ Nhập giờ vào để tính';
       } else {
-        workDays++; perBranch[br].workDays++;
+        workDays++;
         workedMins=Math.max(0,Math.round(raMin-vaoMin));
         // Date-based auto bonus (applies because employee worked this day)
         dateBonusAmt = dateBonus.filter(db=>db.date===dateStr).reduce((s,db)=>s+db.amount,0);
@@ -481,18 +507,18 @@ function calculate() {
           // Ca 2+3 (13h-22h) = 9h nhưng tính 2 ca × 5h = 10h
           // Bếp trừ 1h nghỉ trưa → tính 9h tiêu chuẩn; Ca 2+3 giữ nguyên
           expectedSalaryWage=(shift.paidMins||0)>0 ? shift.paidMins/60*wageHour : shiftName.includes('2+3')?shiftCount*5*wageHour:((shift.end-shift.start)/60-(shift.lunchBreak||0)/60)*wageHour;
-          totalExpectedSalary+=expectedSalaryWage; perBranch[br].expectedSalary+=expectedSalaryWage;
+          totalExpectedSalary+=expectedSalaryWage;
 
           const allowed=shift.start+shift.grace;
-          // Trễ dù 1 phút → trừ vào giờ làm
+          // Trễ dù 1 phút → trừ tiền theo phút (grace chỉ miễn phạt 3k)
           if(vaoMin>shift.start){
             lateFromStart=Math.round(vaoMin-shift.start);
-            lateDeductMoney=lateFromStart*wageMin; totalLateDeduct+=lateDeductMoney; perBranch[br].lateDeduct+=lateDeductMoney;
+            lateDeductMoney=lateFromStart*wageMin; totalLateDeduct+=lateDeductMoney;
             lateDays++; if(!statusBadge){statusBadge='late'; statusLabel='Trễ';}
-            // Phạt 3k chỉ khi trễ quá grace (>3 phút)
+            // Phạt 3k chỉ khi trễ quá grace (>3 phút), tối đa 60 phút phạt
             if(vaoMin>allowed){
-              const raw=Math.round(vaoMin-allowed); lateMins=raw<=60?raw:0;
-              if(lateMins>0){ pLate3k=notificationState[notiKey]?0:lateMins*3000; totalPenalty3k+=pLate3k; perBranch[br].penalty3k+=pLate3k; }
+              lateMins=Math.min(Math.round(vaoMin-allowed),60);
+              if(lateMins>0){ pLate3k=notificationState[notiKey]?0:lateMins*3000; totalPenalty3k+=pLate3k; }
             }
           }
 
@@ -504,7 +530,7 @@ function calculate() {
               if(earlyArrMins>0){
                 otDays++;if(!statusBadge){statusBadge='ot';statusLabel='OT (đến sớm)';}else{if(!statusLabel.includes('OT'))statusLabel+=' + OT (đến sớm)';}
                 const earlyOT=earlyArrMins*wageMin;
-                otEarnings+=earlyOT; totalOTEarnings+=earlyOT; perBranch[br].otEarnings+=earlyOT;
+                otEarnings+=earlyOT; totalOTEarnings+=earlyOT;
               }
             }
             // Bếp: phân tầng OT khi về muộn (1x giờ đầu, 2x từ giờ thứ 2 trở đi)
@@ -513,9 +539,7 @@ function calculate() {
               const tier1Mins=Math.min(diffFromEnd,60);
               const tier2Mins=Math.max(0,diffFromEnd-60);
               const lateOT=(tier1Mins+tier2Mins*2)*wageMin;
-              const otPremium=tier2Mins*wageMin;
-              otEarnings+=lateOT; totalOTEarnings+=lateOT; perBranch[br].otEarnings+=lateOT;
-              totalOTPremium+=otPremium; perBranch[br].otPremium+=otPremium;
+              otEarnings+=lateOT; totalOTEarnings+=lateOT;
             } else if(diffFromEnd<0){
               earlyDays++;if(!statusBadge){statusBadge='early';statusLabel='Về sớm';}else statusLabel+=' + Về sớm';
             }
@@ -525,19 +549,18 @@ function calculate() {
             if(diffFromEnd>0){
               otDays++;if(!statusBadge){statusBadge='ot';statusLabel='OT (về muộn)';}else statusLabel+=' + OT (về muộn)';
               const lateOTMins=diffFromEnd;
-              otEarnings+=lateOTMins*wageMin; totalOTEarnings+=lateOTMins*wageMin; perBranch[br].otEarnings+=lateOTMins*wageMin;
+              otEarnings+=lateOTMins*wageMin; totalOTEarnings+=lateOTMins*wageMin;
             }
             // 2) Đến sớm: vaoMin < shift.start — giờ làm thêm trước ca
             if(vaoMin<shift.start){
               const earlyArrMins=Math.round(shift.start-vaoMin);
               if(earlyArrMins>0){
                 otDays++;if(!statusBadge){statusBadge='ot';statusLabel='OT (đến sớm)';}else{if(!statusLabel.includes('OT'))statusLabel+=' + OT (đến sớm)';}
-                otEarnings+=earlyArrMins*wageMin; totalOTEarnings+=earlyArrMins*wageMin; perBranch[br].otEarnings+=earlyArrMins*wageMin;
+                otEarnings+=earlyArrMins*wageMin; totalOTEarnings+=earlyArrMins*wageMin;
               }
             }
-            // 3) Về sớm: raMin < shift.end — vẫn tính OT cho giờ thực làm (không phạt), badge OT thay vì Về sớm
+            // 3) Về sớm: raMin < shift.end — không phạt, badge OT thay vì Về sớm
             if(diffFromEnd<0){
-              // Không phạt earlyDays cho ngày lễ; lương base đã tính giờ thực qua isBanHangNormal=false
               otDays++;if(!statusBadge){statusBadge='ot';statusLabel='OT (đến sớm về)';}else{if(!statusLabel.includes('OT'))statusLabel+=' + OT';}
             }
           } else {
@@ -546,12 +569,12 @@ function calculate() {
             // diffFromEnd > 0 ngày thường: không note, không tính tiền
           }
         }
-        // Lương cơ bản: đến trong grace period → tính từ shift.start (không mất giờ)
-        // Bán hàng ngày thường: cap cả 2 đầu [shift.start, shift.end]
+        // Lương cơ bản theo giờ làm thực tế:
+        // - Đến sớm không tính trước ca (kẹp tại shift.start; phần đến sớm ngày lễ đã trả qua otEarnings)
+        // - Trễ phút nào mất phút đó (grace 3' chỉ miễn phạt 3k, không miễn trừ giờ)
+        // - Bán hàng ngày thường: kẹp cả 2 đầu [shift.start, shift.end]
         {
           const isBanHangNormal=(shift&&role==='ban_hang'&&!isHoliday);
-          // Luôn dùng giờ đến thực (không chấp nhận grace miễn trừ lương)
-          // Nếu đến trước ca → bắt đầu từ shift.start (không trả trước ca)
           const effectiveVaoMin=shift&&vaoMin<shift.start ? shift.start : vaoMin;
           const payVaoMin=isBanHangNormal ? Math.max(effectiveVaoMin,shift.start) : effectiveVaoMin;
           const payRaMin=isBanHangNormal ? Math.min(raMin,shift.end) : raMin;
@@ -560,23 +583,26 @@ function calculate() {
           const payMins=(shift&&shift.paidMins)|| (shiftName.includes('2+3')?payMinsRaw+60:Math.max(0,payMinsRaw-(shift&&shift.lunchBreak||0)));
           if (shift&&shift.paidMins) workedMins=shift.paidMins;
           baseWage=(payMins/60)*wageHour;
-          totalBase+=baseWage;
         }
         if(!statusBadge){statusBadge='ok';statusLabel='Đúng giờ';}
         if(shiftName) statusLabel+=' · '+shiftName;
-        totalShifts+=shiftCount; perBranch[br].shifts+=shiftCount;
+        totalShifts+=shiftCount;
         bonusAmt = manualBonus + dateBonusAmt * (shiftCount || 1);
-        totalBonusExtra+=bonusAmt; perBranch[br].bonusExtra+=bonusAmt;
-        adjust=bonusAmt-pLate3k;
-        if(overrideRa&&row.ra==null) ghuchu='📝 Giờ ra nhập tay';
+        totalBonusExtra+=bonusAmt;
+        const manualNotes=[];
+        if(overrideVao&&row.vao==null) manualNotes.push('📝 Giờ vào nhập tay');
+        if(overrideRa&&row.ra==null) manualNotes.push('📝 Giờ ra nhập tay');
+        if(manualNotes.length) ghuchu=manualNotes.join(' · ');
         if(dateBonusAmt>0) ghuchu=(ghuchu?ghuchu+' · ':'')+`🎁 ${dateBonusNote||'Thưởng ngày '+dateStr}${shiftCount>1?' ×'+shiftCount+' ca':''}`;
       }
-      emp.processedRows.push({...row,vao:row.vao,ra:row.ra,raEffective:ra,workedMins,lateMins,lateFromStart,diffFromEnd,baseWage,pLate3k,bonusAmt,adjust,otEarnings,lateDeductMoney,shiftCount,statusBadge,statusLabel,shiftName,ghuchu,expectedSalaryWage});
+      emp.processedRows.push({...row,vao:row.vao,ra:row.ra,vaoEffective:vao,raEffective:ra,workedMins,lateMins,lateFromStart,diffFromEnd,baseWage,pLate3k,bonusAmt,otEarnings,lateDeductMoney,shiftCount,statusBadge,statusLabel,shiftName,ghuchu,expectedSalaryWage});
     });
 
+    const totalEarlyDeduct=emp.processedRows.reduce((t,r)=>t+getEarlyDeduct(r),0);
     const autoBonus200k=((role==='ban_hang'&&totalShifts>30)||(role==='lam_banh'&&workDays>=30))?200000:0;
-    const grossWage=totalBase+totalBonusExtra+totalOTPremium+autoBonus200k-totalPenalty3k;
-    emp.stats={workDays,lateDays,earlyDays,otDays,totalShifts,totalBase,totalPenalty3k,totalBonusExtra,totalOTEarnings,totalOTPremium,totalLateDeduct,totalExpectedSalary,autoBonus200k,grossWage,role,perBranch,wageHour};
+    // Thực nhận = Σ lương ngày (getDayWage) + chuyên cần — cùng công thức với bảng chi tiết và file Excel
+    const grossWage=totalExpectedSalary+totalOTEarnings+totalBonusExtra+autoBonus200k-totalLateDeduct-totalEarlyDeduct-totalPenalty3k;
+    emp.stats={workDays,lateDays,earlyDays,otDays,totalShifts,totalPenalty3k,totalBonusExtra,totalOTEarnings,totalLateDeduct,totalEarlyDeduct,totalExpectedSalary,autoBonus200k,grossWage,role,wageHour};
   });
 
   renderOverview(); renderDetail();
@@ -590,20 +616,21 @@ function renderOverview() {
   document.getElementById('overview-body').innerHTML = allEmployeesData.map((emp,i) => {
     const s=emp.stats;
     const bonusTotal=s.totalBonusExtra+s.autoBonus200k;
+    const deduct=s.totalLateDeduct+s.totalEarlyDeduct;
     const note=s.autoBonus200k>0?'🎉 +200k':(s.totalShifts>25?'🟡 Gần đủ ca':s.workDays>25?'🟡 Gần đủ ngày':'');
     const roleLabel=s.role==='lam_banh'?'🍞 Bếp':'🛍 Bán hàng';
     const wv=wageState[emp.empName]??s.wageHour;
     return `<tr class="${i===currentEmpIndex?'selected-row':''}" onclick="selectEmp(${i})" style="cursor:pointer">
       <td class="c-muted">${i+1}</td>
-      <td class="c-bold">${emp.empName}</td>
+      <td class="c-bold">${escHtml(emp.empName)}</td>
       <td style="font-size:11px">${roleLabel}</td>
       <td style="font-size:11px;color:var(--text-muted)">${emp.branchLabel||'—'}</td>
-      <td><input type="number" class="wage-emp-inp" value="${wv}" onchange="setWage('${escJs(emp.empName)}',this.value)" onclick="event.stopPropagation()"></td>
+      <td><input type="number" class="wage-emp-inp" value="${wv}" onchange="setWage('${escAttr(emp.empName)}',this.value)" onclick="event.stopPropagation()"></td>
       <td>${s.workDays}</td>
       <td><strong>${s.totalShifts}</strong></td>
       <td class="${s.lateDays+s.earlyDays>0?'c-red':''}">${s.lateDays+s.earlyDays}</td>
       <td>${fmtMoney(s.totalExpectedSalary)}</td>
-      <td class="${(s.totalExpectedSalary-s.totalBase)>0?'c-red':'c-muted'}">${(s.totalExpectedSalary-s.totalBase)>0?'-'+fmtMoney(s.totalExpectedSalary-s.totalBase):'—'}</td>
+      <td class="${deduct>0?'c-red':'c-muted'}">${deduct>0?'-'+fmtMoney(deduct):'—'}</td>
       <td class="${s.totalPenalty3k>0?'c-red':''}">${s.totalPenalty3k>0?'-'+fmtMoney(s.totalPenalty3k):'—'}</td>
       <td class="${bonusTotal>0?'c-green':''}">${bonusTotal>0?'+'+fmtMoney(bonusTotal):'—'}</td>
       <td class="c-bold c-caramel">${fmtMoney(s.grossWage)}</td>
@@ -612,7 +639,8 @@ function renderOverview() {
   }).join('');
 }
 
-function selectEmp(i) { currentEmpIndex=i; document.getElementById('emp-selector').value=i; renderDetail(); renderOverview(); document.getElementById('detail-header')||document.querySelector('.detail-header').scrollIntoView({behavior:'smooth',block:'start'}); }
+function selectEmp(i) { currentEmpIndex=i; document.getElementById('emp-selector').value=i; renderDetail(); renderOverview(); document.querySelector('.detail-header').scrollIntoView({behavior:'smooth',block:'start'}); }
+
 function changeEmployee() { currentEmpIndex=parseInt(document.getElementById('emp-selector').value); const emp=allEmployeesData[currentEmpIndex]; if(emp) document.getElementById('role-select').value=roleState[emp.empName]||'ban_hang'; renderDetail(); renderOverview(); }
 
 // ═══ RENDER DETAIL ════════════════════════════════════
@@ -631,13 +659,15 @@ function renderDetail() {
     <div class="sum-card"><div class="sum-val c-green">${fmtMoney(bonusTotal)}${s.autoBonus200k>0?'<span class="tag-bonus">+200k🎉</span>':''}</div><div class="sum-lbl">Thưởng</div></div>
     <div class="sum-card hl"><div class="sum-val">${fmtMoney(s.grossWage)}</div><div class="sum-lbl">Thực nhận</div></div>`;
 
+  const finalDeduct=s.totalLateDeduct+s.totalEarlyDeduct;
   document.getElementById('final-box').innerHTML=`
     <div>
-      <div class="final-name">${emp.empName}</div>
+      <div class="final-name">${escHtml(emp.empName)}</div>
       <div class="final-sub">
         <span>Nơi làm: <strong>${emp.branchLabel}</strong></span>
         <span>Lương gốc: <strong>${fmtMoney(s.totalExpectedSalary)}</strong></span>
-        ${(s.totalExpectedSalary-s.totalBase)>0?`<span>Trừ trễ/sớm: <strong class="c-red">-${fmtMoney(s.totalExpectedSalary-s.totalBase)}</strong></span>`:''}
+        ${s.totalOTEarnings>0?`<span>OT: <strong class="c-green">+${fmtMoney(s.totalOTEarnings)}</strong></span>`:''}
+        ${finalDeduct>0?`<span>Trừ trễ/sớm: <strong class="c-red">-${fmtMoney(finalDeduct)}</strong></span>`:''}
         <span>Phạt 3k: <strong class="c-red">${s.totalPenalty3k>0?'-'+fmtMoney(s.totalPenalty3k):'0'}</strong></span>
         <span>Thưởng: <strong class="c-green">+${fmtMoney(bonusTotal)}</strong></span>
         ${s.autoBonus200k>0?'<span class="c-green">🎉 Thưởng đầy ca!</span>':''}
@@ -669,33 +699,39 @@ function renderDetail() {
     const earlyDeductC=earlyDeduct>0?`<span class="c-red">-${fmtMoney(earlyDeduct)}</span>`:`<span class="c-muted">0</span>`;
     const pen3kC=(r.pLate3k||0)>0?`<span class="c-red">-${fmtMoney(r.pLate3k)}</span>`:`<span class="c-muted">0</span>`;
     const dayWageC=dayWage>0?`<span class="c-bold c-caramel">${fmtMoney(dayWage)}</span>`:`<span class="c-muted">—</span>`;
-    const chk=r.lateMins>0?`<input type="checkbox" onchange="toggleNoti('${escJs(emp.empName)}','${r.dateStr}')" ${notificationState[nk]?'checked':''}>`:` <span class="c-muted">—</span>`;
+    const chk=r.lateMins>0?`<input type="checkbox" onchange="toggleNoti('${escAttr(emp.empName)}','${r.dateStr}')" ${notificationState[nk]?'checked':''}>`:` <span class="c-muted">—</span>`;
     const bval=bonusState[nk]||'';
-    const bInp=(r.vao||r.ra)?`<input type="number" class="bonus-inp" value="${bval}" placeholder="0" onchange="updateBonus('${escJs(emp.empName)}','${r.dateStr}',this.value)">`:`<span class="c-muted">—</span>`;
+    const bInp=(r.vao||r.ra)?`<input type="number" class="bonus-inp" value="${bval}" placeholder="0" onchange="updateBonus('${escAttr(emp.empName)}','${r.dateStr}',this.value)">`:`<span class="c-muted">—</span>`;
     const brLbl=BRANCHES[r.branch]?.label||'—';
 
     // Editable clock-out if vao exists but no original ra
     let raCell;
     if(r.vao && !r.ra) {
-      const ovKey=emp.empName+'|'+r.dateStr;
-      const ov=clockOutOverride[ovKey];
+      const ov=clockOutOverride[nk];
       const ovVal=ov?`${String(ov.h).padStart(2,'0')}:${String(ov.m).padStart(2,'0')}`:'';
-      raCell=`<input type="time" class="time-inp" value="${ovVal}" placeholder="--:--" onchange="setClockOut('${escJs(emp.empName)}','${r.dateStr}',this.value)" title="Nhập giờ ra">`;
+      raCell=`<input type="time" class="time-inp" value="${ovVal}" placeholder="--:--" onchange="setClockOut('${escAttr(emp.empName)}','${r.dateStr}',this.value)" title="Nhập giờ ra">`;
     } else { raCell=fmtTime(r.raEffective); }
+    // Editable clock-in if ra exists but no original vao
+    let vaoCell;
+    if(!r.vao && r.ra) {
+      const ov=clockInOverride[nk];
+      const ovVal=ov?`${String(ov.h).padStart(2,'0')}:${String(ov.m).padStart(2,'0')}`:'';
+      vaoCell=`<input type="time" class="time-inp" value="${ovVal}" placeholder="--:--" onchange="setClockIn('${escAttr(emp.empName)}','${r.dateStr}',this.value)" title="Nhập giờ vào">`;
+    } else { vaoCell=fmtTime(r.vaoEffective||r.vao); }
 
     const tr=document.createElement('tr');
     tr.innerHTML=`
       <td style="color:var(--text-muted)">${r.dateStr}</td>
-      <td style="color:var(--text-dim);font-size:11px">${r.thu}</td>
+      <td style="color:var(--text-dim);font-size:11px">${escHtml(r.thu)}</td>
       <td style="font-size:11px;color:var(--text-muted)">${brLbl}</td>
-      <td style="font-family:monospace">${fmtTime(r.vao)}</td>
+      <td style="font-family:monospace">${vaoCell}</td>
       <td style="font-family:monospace">${raCell}</td>
       <td><span class="badge ${bmap[r.statusBadge]||'b-ok'}">${r.statusLabel}</span></td>
       <td>${lateC}</td><td>${penMinsC}</td><td>${earlyC}</td><td>${otC}</td><td>${chk}</td>
       <td>${bInp}</td>
       <td>${baseC}</td><td>${lateDeductC}</td><td>${earlyDeductC}</td><td>${pen3kC}</td>
       <td>${dayWageC}</td>
-      <td style="font-size:11px;color:var(--caramel)">${r.ghuchu||''}</td>`;
+      <td style="font-size:11px;color:var(--caramel)">${escHtml(r.ghuchu||'')}</td>`;
     tbody.appendChild(tr);
   });
 
@@ -757,8 +793,9 @@ function redCell(v,fmt){const c=xlCell(v,{color:'#DC2626'});if(fmt&&typeof v==='
 function greenCell(v,fmt){const c=xlCell(v,{color:'#059669'});if(fmt&&typeof v==='number')c.z=fmt;return c;}
 function boldCell(v,fmt){const c=xlCell(v,{bold:true});if(fmt&&typeof v==='number')c.z=fmt;return c;}
 // Formula cell: kiểu totCell nhưng có gắn công thức Excel
+// (SheetJS lưu công thức KHÔNG có dấu '=' đầu — tự bỏ nếu có)
 function fmlCell(f,v,fmt){
-  const c=totCell(typeof v==='number'?v:0,fmt); c.f=f; c.t='n';
+  const c=totCell(typeof v==='number'?v:0,fmt); c.f=String(f).replace(/^=/,''); c.t='n';
   if(fmt) c.z=fmt; return c;
 }
 const NUM='#,##0';
@@ -822,7 +859,7 @@ function buildReportSheet(emp) {
     sumLate+=r.lateFromStart||0; sumPenaltyMins+=r.lateMins||0;
     sumEarly+=earlyMins; sumOT+=otMins;
     [xlCell(r.dateStr),xlCell(r.thu),xlCell(BRANCHES[r.branch]?.label||''),
-     xlCell(fmtTime(r.vao)),xlCell(fmtTime(r.raEffective||r.ra)),xlCell(r.statusLabel),
+     xlCell(fmtTime(r.vaoEffective||r.vao)),xlCell(fmtTime(r.raEffective||r.ra)),xlCell(r.statusLabel),
      r.lateFromStart>0?redCell(-(r.lateFromStart)):xlCell(0),
      r.lateMins>0?redCell(-(r.lateMins)):xlCell(0),
      earlyMins>0?redCell(-earlyMins):xlCell(0),
@@ -870,8 +907,12 @@ function buildStyledEmpSheet(emp) {
   });
   const chdVal=s.role==='lam_banh'?s.workDays:s.totalShifts;
   const chdLabel=s.role==='lam_banh'?'ngày':'ca';
-  const chdStatus=chdVal>=30?`🏆 ĐẠT (${chdVal}/30 ${chdLabel})`:`❌ Chưa đủ (${chdVal}/30 ${chdLabel})`;
+  // Ngưỡng phải khớp autoBonus200k: bán hàng cần TRÊN 30 ca (≥31), bếp cần ≥30 ngày
+  const chdNeed=s.role==='lam_banh'?30:31;
+  const chdOK=s.autoBonus200k>0;
+  const chdStatus=chdOK?`🏆 ĐẠT (${chdVal}/${chdNeed} ${chdLabel})`:`❌ Chưa đủ (${chdVal}/${chdNeed} ${chdLabel})`;
   const detailFinalRow=INFO_ROWS+1+filtRows.length+1;
+  const chdColor=chdOK?'#059669':'#DC2626';
 
   // Preserve a white worksheet background for blank cells in style-aware exports.
   for(let row=0;row<=detailFinalRow;row++) for(let col=0;col<COLS.length;col++) setCell(ws,row,col,xlCell(''));
@@ -895,7 +936,7 @@ function buildStyledEmpSheet(emp) {
     // Row 4: Tổng thưởng / 200k / Chuyên cần
     [subHdr('Tổng thưởng (₫)'),fmlCell(`=SUMIF(L${DS}:L${DE},">0")`,Math.round(aBonus),NUM),'','',
      subHdr('Thưởng 200k'),boldCell(s.autoBonus200k,NUM),'','',
-     subHdr('Chuyên cần'),xlCell(chdStatus,{bold:true,color:chdVal>=30?'#059669':'#DC2626'})],
+     subHdr('Chuyên cần'),xlCell(chdStatus,{bold:true,color:chdColor})],
     // Row 5: empty
     [],
     // Row 6: Lương gốc tổng / Thực nhận
@@ -924,7 +965,7 @@ function buildStyledEmpSheet(emp) {
     sumBonus+=r.bonusAmt||0; sumPen3k+=(r.pLate3k||0); sumDayWage+=dayWage;
     [xlCell(r.dateStr), xlCell(r.thu),
      xlCell(BRANCHES[r.branch]?.label||''),
-     xlCell(fmtTime(r.vao)), xlCell(fmtTime(r.raEffective||r.ra)),
+     xlCell(fmtTime(r.vaoEffective||r.vao)), xlCell(fmtTime(r.raEffective||r.ra)),
      xlCell(r.statusLabel),
      r.lateFromStart>0?redCell(-(r.lateFromStart)):xlCell(0),
      r.lateMins>0?redCell(-(r.lateMins)):xlCell(0),
@@ -974,7 +1015,7 @@ function buildStyledSummarySheet() {
     let lateM=0,earlyM=0,otM=0,dedLate=0,dedEarly=0;
     emp.processedRows.forEach(r=>{
       if(r.statusBadge==='vang'&&!r.vao&&!r.ra) return;
-      lateM+=r.lateMins||0;
+      lateM+=r.lateFromStart||0; // phút trễ thực từ đầu ca — thống nhất với sheet chi tiết
       earlyM+=r.diffFromEnd<0?Math.abs(r.diffFromEnd):0;
       otM+=wm>0?Math.round(r.otEarnings/wm):0;
       dedLate+=r.lateDeductMoney||0;

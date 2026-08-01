@@ -6,7 +6,6 @@
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:wght@700;900&display=swap');
     :root{
@@ -112,10 +111,12 @@
     .db-chip .db-del{background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:14px;line-height:1;padding:0 0 0 2px;transition:color .2s}
     .db-chip .db-del:hover{color:var(--red)}
     .db-empty{font-size:12px;color:var(--text-muted)}
-    .workspace-row{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
-    .workspace-row .field{min-width:180px;flex:1}
-    .save-status{font-size:11px;color:var(--text-muted);align-self:center;padding-bottom:8px}
+    .workspace-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+    .save-status{font-size:11px;color:var(--text-muted)}
     .save-status.saved{color:var(--green)}.save-status.error{color:var(--red)}
+    .danger-btn{padding:8px 16px;border:1px solid var(--red);background:transparent;color:var(--red);border-radius:6px;font-family:'Inter',sans-serif;font-size:11px;font-weight:600;cursor:pointer;transition:all .2s;margin-left:auto}
+    .danger-btn:hover{background:var(--red);color:#fff}
+    .chk-label{display:flex;align-items:center;gap:6px;font-size:12px;padding:7px 0;cursor:pointer;color:var(--text)}
     @media(max-width:900px){.branch-grid,.sum-grid{grid-template-columns:1fr 1fr}.final-box{flex-direction:column;text-align:center}}
   </style>
 </head>
@@ -127,12 +128,10 @@
 
 <div class="app">
   <div class="panel">
-    <div class="panel-title">☁️ Kỳ Lương Đang Làm</div>
+    <div class="panel-title">💾 Phiên Làm Việc <span style="font-size:10px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--text-muted)">— dữ liệu tự lưu vào máy này, mở lại là có</span></div>
     <div class="workspace-row">
-      <div class="field"><label>Chọn kỳ lương</label><select id="period-selector" class="inp" onchange="changePeriod()"><option value="">Chọn kỳ lương</option></select></div>
-      <div class="field"><label>Tạo kỳ mới</label><input type="text" id="new-period-name" class="inp" placeholder="VD: Tháng 7/2026"></div>
-      <button class="calc-btn" id="new-period-btn" type="button" onclick="createPeriod()">+ Tạo kỳ</button>
-      <div class="save-status" id="save-status">Đang kết nối dữ liệu</div>
+      <div class="save-status" id="save-status">Đang khởi động…</div>
+      <button class="danger-btn" type="button" onclick="resetWorkspace()">🗑 Xóa toàn bộ phiên — làm mới</button>
     </div>
   </div>
   <!-- BRANCH UPLOADS -->
@@ -171,7 +170,7 @@
   <div class="panel">
     <div class="settings-row">
       <div class="field"><label>Lương mặc định / giờ</label><div style="position:relative"><input type="number" id="default-wage" class="inp inp-sm" value="22000"><span style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:10px;color:var(--text-muted)">₫</span></div></div>
-      <div class="rule-note">📌 Lương = giờ thực × lương/giờ · Grace 3 phút · Trễ không báo +3k/phút · Bán hàng >30 ca: +200k · Bếp ≥30 ngày: +200k · Từng NV có thể chỉnh lương/giờ riêng</div>
+      <div class="rule-note">📌 Lương = giờ thực × lương/giờ · Trễ phút nào trừ phút đó · Grace 3 phút chỉ miễn phạt 3k · Trễ không báo +3k/phút (tối đa 60') · Bán hàng >30 ca: +200k · Bếp ≥30 ngày: +200k · Từng NV có thể chỉnh lương/giờ riêng</div>
       <button class="calc-btn" id="calc-btn" onclick="calculate()" disabled>⚡ Tính Lương</button>
     </div>
   </div>
@@ -183,6 +182,7 @@
       <div class="field"><label>Ngày thưởng</label><input type="text" id="db-date" class="inp" style="width:120px" placeholder="DD/MM/YYYY"></div>
       <div class="field"><label>Số tiền (₫)</label><input type="number" id="db-amount" class="inp" style="width:110px" placeholder="50000"></div>
       <div class="field" style="flex:1;min-width:160px"><label>Mục đích / ghi chú</label><input type="text" id="db-note" class="inp" placeholder="VD: Thưởng ngày 8/3, Lễ 30/4..."></div>
+      <div class="field"><label>Luật ngày lễ</label><label class="chk-label" title="Tick: ngày này áp dụng luật OT ngày lễ (đến sớm/về muộn tính OT, về sớm không phạt). Bỏ tick: chỉ cộng tiền thưởng, cách tính công giữ nguyên."><input type="checkbox" id="db-holiday" checked> Tính OT lễ</label></div>
       <button class="calc-btn" style="padding:8px 18px;font-size:11px" onclick="addDateBonus()">+ Thêm</button>
     </div>
     <div id="db-list" class="db-empty">Chưa có khoản thưởng nào theo ngày</div>
@@ -265,7 +265,6 @@
   </div>
 </div>
 
-<script src="js/supabase.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
