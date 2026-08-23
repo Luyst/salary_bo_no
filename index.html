@@ -169,8 +169,8 @@
   <!-- SETTINGS -->
   <div class="panel">
     <div class="settings-row">
-      <div class="field"><label>Lương mặc định / giờ</label><div style="position:relative"><input type="text" id="default-wage" class="inp inp-sm" value="22000" title="Nhập số hoặc công thức, vd 3500000/(5*30)"><span style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:10px;color:var(--text-muted)">₫</span></div></div>
-      <div class="rule-note">📌 Lương = giờ thực × lương/giờ · Trễ phút nào trừ phút đó · Grace 3 phút chỉ miễn phạt 3k · Trễ không báo +3k/phút (tối đa 60') · Bán hàng >30 ca: +200k · Bếp ≥30 ngày: +200k · Từng NV có thể chỉnh lương/giờ riêng</div>
+      <div class="field"><label>Lương THÁNG mặc định</label><div style="position:relative"><input type="text" id="default-wage" class="inp inp-sm" value="3300000" title="Nhập số hoặc công thức, vd 3300000+300000"><span style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:10px;color:var(--text-muted)">₫</span></div></div>
+      <div class="rule-note">📌 <strong>Lương/giờ = Lương tháng ÷ 30 ÷ 10</strong> (làm bánh) hoặc <strong>÷ 30 ÷ 5</strong> (bán hàng) · Lương = giờ thực × lương/giờ · Trễ phút nào trừ phút đó · Grace 3 phút chỉ miễn phạt 3k · Trễ không báo +3k/phút (tối đa 60') · Bán hàng >30 ca: +200k · Bếp ≥30 ngày: +200k · Từng NV có thể chỉnh lương tháng riêng</div>
       <button class="calc-btn" id="calc-btn" onclick="calculate()" disabled>⚡ Tính Lương</button>
     </div>
   </div>
@@ -213,7 +213,7 @@
         <table>
           <thead><tr>
             <th>#</th><th>Nhân viên</th><th>Loại NV</th><th>Nơi làm</th>
-            <th>Lương/giờ</th><th>Ngày làm</th><th>Tổng ca</th>
+            <th>Lương tháng</th><th>Lương/giờ</th><th>Ngày làm</th><th>Tổng ca</th>
             <th>Vi phạm</th><th>Lương gốc</th><th style="color:var(--red)">Trừ trễ/sớm</th><th>Phạt 3k</th>
             <th style="color:var(--green)">Thưởng</th><th>Thực nhận</th><th>Ghi chú</th>
           </tr></thead>
@@ -227,11 +227,12 @@
       <h3>Chi Tiết Nhân Viên</h3>
       <select id="emp-selector" class="sel-emp" onchange="changeEmployee()"></select>
       <div class="field" style="flex-direction:row;align-items:center;gap:8px">
-        <label style="font-size:10px;color:var(--text-muted);white-space:nowrap">Lương/giờ:</label>
+        <label style="font-size:10px;color:var(--text-muted);white-space:nowrap">Lương tháng:</label>
         <div style="position:relative">
           <input type="text" id="detail-wage" class="inp" style="width:105px;padding-right:22px;font-size:12px" placeholder="22000" onchange="setWageFromDetail(this.value)">
           <span style="position:absolute;right:7px;top:50%;transform:translateY(-50%);font-size:10px;color:var(--text-muted)">₫</span>
         </div>
+        <span id="detail-rate" style="font-size:10px;color:var(--caramel);white-space:nowrap"></span>
       </div>
       <div class="field" style="flex-direction:row;align-items:center;gap:8px">
         <label style="font-size:10px;color:var(--text-muted);white-space:nowrap">Loại NV:</label>
