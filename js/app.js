@@ -81,6 +81,8 @@ function captureSnapshot() {
     clockOutOverride,
     clockInOverride,
     currentEmpIndex,
+    notesText,
+    notesFileName,
     defaultWage: document.getElementById('default-wage').value,
   };
 }
@@ -95,11 +97,14 @@ function restoreSnapshot(snapshot={}) {
   clockOutOverride=snapshot.clockOutOverride||{};
   clockInOverride=snapshot.clockInOverride||{};
   document.getElementById('default-wage').value=snapshot.defaultWage||22000;
+  notesText=snapshot.notesText||''; notesFileName=snapshot.notesFileName||'';
+  const np=parseNotesText(notesText); noteBlocks=np.blocks; noteOrphans=np.orphans;
   renderDateBonusList();
   updateAllZoneStatuses();
   const all=[...branchRaw.dong_da,...branchRaw.hung_vuong,...branchRaw.nui_thanh];
   if (all.length) rebuildAndCalculate(snapshot.currentEmpIndex||0);
   else {
+    matchNotesToEmployees(); renderNotesReport();
     allEmployeesData=[];
     document.getElementById('calc-btn').disabled=true;
     document.getElementById('results').style.display='none';
@@ -128,6 +133,7 @@ function resetWorkspace() {
   allEmployeesData=[];
   dateBonus=[];
   notificationState={}; bonusState={}; roleState={}; wageState={}; wageExpr={}; clockOutOverride={}; clockInOverride={};
+  notesText=''; notesFileName=''; noteBlocks=[]; noteOrphans=[]; matchNotesToEmployees(); renderNotesReport();
   currentEmpIndex=0;
   document.getElementById('default-wage').value=22000;
   document.getElementById('emp-selector').innerHTML='';
@@ -243,6 +249,121 @@ function setClockIn(name, date, timeStr) {
   markDirty();
 }
 
+// ═══ GHI CHÚ NHÂN VIÊN (file text) ════════════════════
+// Quy ước: mỗi khối ghi chú bắt đầu bằng dòng "-<Tên NV> ..." , các dòng kế
+// tiếp (đến khi gặp dòng trống hoặc dấu "-" mới) là nội dung của người đó.
+let notesText='', notesFileName='';
+let noteBlocks=[], noteOrphans=[], noteMatchReport={matched:[],ambiguous:[],unmatched:[]};
+let empNoteLines={}; // tên NV (đúng như trong dữ liệu chấm công) → mảng dòng ghi chú
+
+// Bỏ dấu tiếng Việt + chuẩn hoá để so tên
+function normVn(str){
+  return String(str||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .replace(/đ/g,'d').replace(/Đ/g,'D')
+    .toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+}
+
+function parseNotesText(text){
+  const blocks=[], orphans=[];
+  let cur=null;
+  String(text||'').split(/\r?\n/).forEach(rawLine=>{
+    const line=rawLine.replace(/\s+$/,'');
+    if(!line.trim()){ cur=null; return; }                 // dòng trống = hết khối
+    const m=line.match(/^\s*[-–—•]\s*(.+)$/);
+    if(m){ cur={header:m[1].trim(),lines:[m[1].trim()]}; blocks.push(cur); return; }
+    if(cur) cur.lines.push(line.trim());
+    else orphans.push(line.trim());
+  });
+  return {blocks,orphans};
+}
+
+// Ghép tên trong ghi chú với nhân viên: so số token trùng từ đầu tên
+function matchNotesToEmployees(){
+  empNoteLines={}; noteMatchReport={matched:[],ambiguous:[],unmatched:[]};
+  const emps=allEmployeesData.map(e=>({name:e.empName,tok:normVn(e.empName).split(' ').filter(Boolean)}));
+  noteBlocks.forEach(block=>{
+    const hTok=normVn(block.header).split(' ').filter(Boolean);
+    let best=[],bestKey=-1;
+    emps.forEach(e=>{
+      let k=0; while(k<e.tok.length&&k<hTok.length&&e.tok[k]===hTok[k]) k++;
+      if(!k) return;
+      const key=k*10+(k===e.tok.length?1:0);           // ưu tiên khớp trọn tên
+      if(key>bestKey){bestKey=key;best=[e];}
+      else if(key===bestKey) best.push(e);
+    });
+    const words=block.header.split(/\s+/);
+    const k=Math.max(1,Math.floor(bestKey/10));
+    const shortName=block.header.split(/[0-9(]/)[0].trim()||block.header;
+    if(!best.length){ noteMatchReport.unmatched.push({noteName:shortName,header:block.header}); return; }
+    if(best.length>1){ noteMatchReport.ambiguous.push({noteName:words.slice(0,k).join(' '),header:block.header,cands:best.map(b=>b.name)}); return; }
+    const emp=best[0].name;
+    (empNoteLines[emp]=empNoteLines[emp]||[]).push(...block.lines);
+    noteMatchReport.matched.push({noteName:words.slice(0,k).join(' '),empName:emp,lines:block.lines.length,partial:k<best[0].tok.length});
+  });
+}
+
+function renderNotesReport(){
+  const el=document.getElementById('notes-report'); if(!el) return;
+  const st=document.getElementById('status-notes');
+  if(st) st.textContent=notesFileName?`✅ ${notesFileName} · ${noteBlocks.length} khối`:'';
+  if(!noteBlocks.length&&!noteOrphans.length){ el.className='db-empty'; el.textContent='Chưa có ghi chú nào'; return; }
+  const r=noteMatchReport;
+  const li=(items,fn)=>items.map(fn).join('');
+  el.className='';
+  el.innerHTML=`
+    <div style="font-size:11px;line-height:1.7;max-height:190px;overflow:auto;border:1px solid var(--border);border-radius:6px;padding:8px 10px;background:var(--surface2)">
+      <div style="font-weight:600;margin-bottom:4px">Kết quả gắn ghi chú (${noteBlocks.length} khối)</div>
+      <div style="color:var(--green)">✅ Đã gắn: ${r.matched.length}</div>
+      ${li(r.matched,m=>`<div style="padding-left:12px;color:var(--text-muted)">• ${escHtml(m.noteName)} → <strong style="color:var(--text)">${escHtml(m.empName)}</strong> (${m.lines} dòng)${m.partial?' <span style="color:var(--caramel)">⚠ khớp một phần</span>':''}</div>`)}
+      ${r.ambiguous.length?`<div style="color:var(--caramel);margin-top:4px">⚠️ Trùng nhiều người, chưa gắn: ${r.ambiguous.length}</div>`:''}
+      ${li(r.ambiguous,m=>`<div style="padding-left:12px;color:var(--text-muted)">• ${escHtml(m.noteName)} → có thể là: ${escHtml(m.cands.join(' / '))}</div>`)}
+      ${r.unmatched.length?`<div style="color:var(--red);margin-top:4px">❌ Không tìm được nhân viên: ${r.unmatched.length}</div>`:''}
+      ${li(r.unmatched,m=>`<div style="padding-left:12px;color:var(--text-muted)">• ${escHtml(m.header)}</div>`)}
+      ${noteOrphans.length?`<div style="color:var(--text-dim);margin-top:4px">ℹ️ ${noteOrphans.length} dòng không thuộc khối nào (bỏ qua)</div>`:''}
+    </div>`;
+}
+
+function applyNotesText(text,fileName){
+  notesText=text; notesFileName=fileName||'';
+  const p=parseNotesText(text); noteBlocks=p.blocks; noteOrphans=p.orphans;
+  matchNotesToEmployees(); renderNotesReport(); markDirty();
+}
+
+function clearNotes(){
+  notesText=''; notesFileName=''; noteBlocks=[]; noteOrphans=[];
+  matchNotesToEmployees(); renderNotesReport(); markDirty();
+}
+
+// Đọc text từ .txt/.md, hoặc rút text từ .docx (dùng JSZip đã có sẵn)
+async function readNoteFile(file){
+  if(/\.docx$/i.test(file.name)){
+    const zip=await JSZip.loadAsync(await file.arrayBuffer());
+    const entry=zip.file('word/document.xml');
+    if(!entry) throw new Error('Không đọc được nội dung .docx');
+    const xml=await entry.async('string');
+    return xml.replace(/<w:p[ >][\s\S]*?(?=<w:p[ >]|$)/g,m=>m.replace(/<[^>]+>/g,'')+'\n')
+              .replace(/<[^>]+>/g,'')
+              .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&')
+              .replace(/&quot;/g,'"').replace(/&apos;/g,"'");
+  }
+  return await file.text();
+}
+
+function setupNotesZone(){
+  const zone=document.getElementById('drop-notes'), input=document.getElementById('file-notes');
+  if(!zone||!input) return;
+  const load=async files=>{
+    const file=files[0]; if(!file) return;
+    try{ applyNotesText(await readNoteFile(file),file.name); }
+    catch(err){ console.error(err); const st=document.getElementById('status-notes'); if(st) st.textContent='❌ '+err.message; }
+    input.value='';
+  };
+  zone.addEventListener('dragover',e=>{e.preventDefault();zone.classList.add('drag-over');});
+  zone.addEventListener('dragleave',()=>zone.classList.remove('drag-over'));
+  zone.addEventListener('drop',e=>{e.preventDefault();zone.classList.remove('drag-over');if(e.dataTransfer.files.length)load(e.dataTransfer.files);});
+  input.addEventListener('change',()=>{ if(input.files.length) load(input.files); });
+}
+
 // ═══ DROP ZONES ══════════════════════════════════════
 function setupZone(zoneId, inputId, branch) {
   const zone = document.getElementById(zoneId);
@@ -255,6 +376,7 @@ function setupZone(zoneId, inputId, branch) {
 setupZone('drop-dd','file-dd','dong_da');
 setupZone('drop-hv','file-hv','hung_vuong');
 setupZone('drop-nt','file-nt','nui_thanh');
+setupNotesZone();
 initLocal();
 
 // ═══ PROCESS FILES ════════════════════════════════════
@@ -292,6 +414,7 @@ function rebuildAndCalculate(selectedIndex=0) {
   const all = [...branchRaw.dong_da, ...branchRaw.hung_vuong, ...branchRaw.nui_thanh];
   if (!all.length) return;
   allEmployeesData = mergeEmployees(all);
+  matchNotesToEmployees(); renderNotesReport();
   document.getElementById('calc-btn').disabled = false;
   const sel = document.getElementById('emp-selector');
   sel.innerHTML = allEmployeesData.map((e,i) => `<option value="${i}">${escHtml(e.empName)}</option>`).join('');
@@ -874,6 +997,8 @@ function buildReportSheet(emp) {
   const firstDataRow=16;
   const lastDataRow=firstDataRow+rows.length-1;
   const finalRow=15+rows.length;              // dòng TỔNG CỘNG (0-based)
+  const noteLines=empNoteLines[emp.empName]||[];   // ghi chú lấy từ file text người dùng tải lên
+  const canvasLastRow=finalRow+(noteLines.length?noteLines.length+2:0);
   const WAGE='$J$2';                          // ô Lương/giờ ở khối thông tin
   const rg=n=>`${C(n)}${firstDataRow}:${C(n)}${lastDataRow}`;
 
@@ -883,7 +1008,7 @@ function buildReportSheet(emp) {
   const sumPenalty=rows.reduce((t,r)=>t+(r.pLate3k||0),0);
 
   // Nền trắng cho toàn bộ vùng báo cáo
-  for(let row=0;row<=finalRow;row++) for(let col=0;col<COLS.length;col++) setCell(ws,row,col,xlCell(''));
+  for(let row=0;row<=canvasLastRow;row++) for(let col=0;col<COLS.length;col++) setCell(ws,row,col,xlCell(''));
 
   // ── Khối thông tin + chỉ tiêu tóm tắt (cột A..J, không đổi theo loại NV) ──
   [
@@ -1003,8 +1128,20 @@ function buildReportSheet(emp) {
     setCell(ws,R,ci,totCell(''));
   });
 
+  // ── Ghi chú riêng của nhân viên (từ file text), đặt ngay dưới bảng lương ──
+  const merges=[{s:{r:1,c:1},e:{r:1,c:3}},{s:{r:1,c:5},e:{r:1,c:7}},{s:{r:2,c:1},e:{r:2,c:3}},{s:{r:2,c:5},e:{r:2,c:7}}];
+  if(noteLines.length){
+    R+=2;                                            // dòng TỔNG CỘNG + 1 dòng trống
+    setCell(ws,R,0,subHdr('GHI CHÚ'));
+    merges.push({s:{r:R,c:0},e:{r:R,c:COLS.length-1}}); R++;
+    noteLines.forEach(line=>{
+      setCell(ws,R,0,xlCell(line,{color:'#B45309'}));
+      merges.push({s:{r:R,c:0},e:{r:R,c:COLS.length-1}}); R++;
+    });
+  }
+
   ws['!cols']=COLS.map(n=>({wpx:REPORT_COL_W[n]||90}));
-  ws['!merges']=[{s:{r:1,c:1},e:{r:1,c:3}},{s:{r:1,c:5},e:{r:1,c:7}},{s:{r:2,c:1},e:{r:2,c:3}},{s:{r:2,c:5},e:{r:2,c:7}}];
+  ws['!merges']=merges;
   return ws;
 }
 
@@ -1072,6 +1209,32 @@ function buildStyledSummarySheet() {
   return ws;
 }
 
+// Sheet báo cáo: khối ghi chú nào đã gắn được vào ai, khối nào chưa gắn được
+function buildNotesReportSheet(){
+  const ws={}; let R=0;
+  const COLS=['Trạng thái','Tên trong ghi chú','Gắn vào nhân viên','Số dòng','Chi tiết'];
+  COLS.forEach((c,ci)=>setCell(ws,R,ci,hdr(c))); R++;
+  const put=(cells)=>{ cells.forEach((c,ci)=>setCell(ws,R,ci,c)); R++; };
+  noteMatchReport.matched.forEach(m=>put([
+    greenCell(m.partial?'✅ Đã gắn (khớp một phần)':'✅ Đã gắn'),
+    xlCell(m.noteName),boldCell(m.empName),xlCell(m.lines),
+    xlCell(m.partial?'Tên trong ghi chú chỉ khớp một phần — kiểm tra lại':'')]));
+  noteMatchReport.ambiguous.forEach(m=>put([
+    xlCell('⚠️ Trùng nhiều người',{color:'#B45309'}),
+    xlCell(m.noteName),xlCell(''),xlCell(''),
+    xlCell('Có thể là: '+m.cands.join(' / ')+' — dòng gốc: '+m.header)]));
+  noteMatchReport.unmatched.forEach(m=>put([
+    redCell('❌ Chưa tìm được NV'),
+    xlCell(m.noteName),xlCell(''),xlCell(''),xlCell(m.header)]));
+  noteOrphans.forEach(line=>put([
+    xlCell('ℹ️ Dòng rời',{color:'#9CA3AF'}),xlCell(''),xlCell(''),xlCell(''),xlCell(line)]));
+  if(R===1) put([xlCell('Chưa có ghi chú nào'),xlCell(''),xlCell(''),xlCell(''),xlCell('')]);
+  put([totCell(`TỔNG: ${noteMatchReport.matched.length} đã gắn · ${noteMatchReport.ambiguous.length} trùng tên · ${noteMatchReport.unmatched.length} chưa gắn`),
+       totCell(''),totCell(''),totCell(''),totCell('')]);
+  ws['!cols']=[190,180,180,70,420].map(w=>({wpx:w}));
+  return ws;
+}
+
 function sanitize(n){return n.replace(/[:\\\\/\?\*\[\]]/g,'').slice(0,31);}
 
 function appendEmployeeSheets(wb, emp, reportName) {
@@ -1093,6 +1256,7 @@ async function exportAllInOne() {
   // ── 1. File tổng hợp ─────────────────────────────────────────────────
   const wbAll=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wbAll,buildStyledSummarySheet(),'Tổng Hợp');
+  if(noteBlocks.length) XLSX.utils.book_append_sheet(wbAll,buildNotesReportSheet(),'Ghi chú');
   const used={};
   allEmployeesData.forEach(emp=>{
     let sn=sanitize(emp.empName);

@@ -188,6 +188,22 @@
     <div id="db-list" class="db-empty">Chưa có khoản thưởng nào theo ngày</div>
   </div>
 
+  <!-- EMPLOYEE NOTES PANEL -->
+  <div class="panel">
+    <div class="panel-title">📝 Ghi Chú Nhân Viên <span style="font-size:10px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--text-muted)">— tải file .txt / .md / .docx, mỗi khối bắt đầu bằng dấu “-” + tên nhân viên</span></div>
+    <div class="db-row" style="align-items:stretch">
+      <div class="drop-zone" id="drop-notes" style="flex:1;min-width:220px" onclick="document.getElementById('file-notes').click()">
+        <div class="icon">📝</div><strong style="font-size:11px">Kéo thả hoặc nhấn</strong><br>.txt / .md / .docx
+        <div class="dstatus" id="status-notes"></div>
+      </div>
+      <div style="flex:2;min-width:260px;display:flex;flex-direction:column;gap:6px">
+        <div id="notes-report" class="db-empty">Chưa có ghi chú nào</div>
+        <div><button class="exp-btn" style="font-size:11px" onclick="clearNotes()">🗑 Xoá ghi chú</button></div>
+      </div>
+    </div>
+    <input type="file" id="file-notes" accept=".txt,.md,.markdown,.docx,.text">
+  </div>
+
   <!-- RESULTS -->
   <div id="results">
     <!-- OVERVIEW TABLE -->
