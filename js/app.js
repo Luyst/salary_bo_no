@@ -44,6 +44,7 @@ function countShifts(n) {
 let branchRaw = { dong_da:[], hung_vuong:[], nui_thanh:[] };
 let allEmployeesData = [];
 let notificationState = {}, bonusState = {}, roleState = {}, wageState = {}, clockOutOverride = {}, clockInOverride = {};
+let wageExpr = {}; // biểu thức người dùng gõ cho lương/giờ, vd "3500000/(5*30)"
 let dateBonus = []; // [{date, amount, note, holiday}]
 let currentEmpIndex = 0;
 
@@ -76,6 +77,7 @@ function captureSnapshot() {
     bonusState,
     roleState,
     wageState,
+    wageExpr,
     clockOutOverride,
     clockInOverride,
     currentEmpIndex,
@@ -89,6 +91,7 @@ function restoreSnapshot(snapshot={}) {
   bonusState=snapshot.bonusState||{};
   roleState=snapshot.roleState||{};
   wageState=snapshot.wageState||{};
+  wageExpr=snapshot.wageExpr||{};
   clockOutOverride=snapshot.clockOutOverride||{};
   clockInOverride=snapshot.clockInOverride||{};
   document.getElementById('default-wage').value=snapshot.defaultWage||22000;
@@ -124,7 +127,7 @@ function resetWorkspace() {
   branchRaw={ dong_da:[], hung_vuong:[], nui_thanh:[] };
   allEmployeesData=[];
   dateBonus=[];
-  notificationState={}; bonusState={}; roleState={}; wageState={}; clockOutOverride={}; clockInOverride={};
+  notificationState={}; bonusState={}; roleState={}; wageState={}; wageExpr={}; clockOutOverride={}; clockInOverride={};
   currentEmpIndex=0;
   document.getElementById('default-wage').value=22000;
   document.getElementById('emp-selector').innerHTML='';
@@ -203,10 +206,21 @@ function setCurrentRole() {
   const emp = allEmployeesData[currentEmpIndex];
   if (emp) { roleState[emp.empName] = document.getElementById('role-select').value; calculate(); markDirty(); }
 }
-function setWage(name, val) { wageState[name] = parseFloat(val)||0; calculate(); markDirty(); }
+// Ô lương/giờ nhận cả biểu thức số học, ví dụ "3500000/(5*30)" → 23333.33
+// (không làm tròn, để lương áp vào chuẩn hơn)
+function evalWage(val) {
+  const raw = String(val ?? '').trim();
+  if (!raw) return 0;
+  if (!/^[0-9+\-*/().\s]+$/.test(raw)) return parseFloat(raw) || 0;
+  try {
+    const n = Function('"use strict";return (' + raw + ')')();
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  } catch { return parseFloat(raw) || 0; }
+}
+function setWage(name, val) { wageExpr[name] = String(val); wageState[name] = evalWage(val); calculate(); markDirty(); }
 function setWageFromDetail(val) {
   const emp = allEmployeesData[currentEmpIndex];
-  if (emp) { wageState[emp.empName] = parseFloat(val)||0; calculate(); markDirty(); }
+  if (emp) setWage(emp.empName, val);
 }
 function setClockOut(name, date, timeStr) {
   const key = name+'|'+date;
@@ -454,7 +468,7 @@ function mergeEmployees(list) {
 // ═══ CALCULATE ════════════════════════════════════════
 function calculate() {
   if (!allEmployeesData.length) return;
-  const defaultWage   = parseFloat(document.getElementById('default-wage').value)||22000;
+  const defaultWage   = evalWage(document.getElementById('default-wage').value)||22000;
   const defaultRole   = 'ban_hang';
 
   allEmployeesData.forEach(emp => {
@@ -484,6 +498,8 @@ function calculate() {
       const vaoMin=toMin(vao), raMin=toMin(ra);
       let workedMins=0,lateMins=0,lateFromStart=0,diffFromEnd=0,baseWage=0,pLate3k=0;
       let shiftCount=0,otEarnings=0,lateDeductMoney=0,expectedSalaryWage=0;
+      // Dữ liệu ca chuẩn để dựng công thức Excel trong sheet báo cáo
+      let shiftStart=null,shiftEnd=null,shiftGrace=3,otMode='none';
       let statusBadge='',statusLabel='',shiftName='',ghuchu='';
       let dateBonusAmt=0,dateBonusNote='',bonusAmt=0;
 
@@ -504,6 +520,8 @@ function calculate() {
         const shift=detectShift(vaoMin,raMin,br,role,row.sessions||[]);
         if(shift){
           shiftName=shift.name; shiftCount=countShifts(shiftName);
+          shiftStart=shift.start; shiftEnd=shift.end; shiftGrace=shift.grace??3;
+          otMode = role==='lam_banh' ? (isHoliday?'bep_le':'bep') : (isHoliday?'bh_le':'none');
           // Ca 2+3 (13h-22h) = 9h nhưng tính 2 ca × 5h = 10h
           // Bếp trừ 1h nghỉ trưa → tính 9h tiêu chuẩn; Ca 2+3 giữ nguyên
           expectedSalaryWage=(shift.paidMins||0)>0 ? shift.paidMins/60*wageHour : shiftName.includes('2+3')?shiftCount*5*wageHour:((shift.end-shift.start)/60-(shift.lunchBreak||0)/60)*wageHour;
@@ -595,7 +613,7 @@ function calculate() {
         if(manualNotes.length) ghuchu=manualNotes.join(' · ');
         if(dateBonusAmt>0) ghuchu=(ghuchu?ghuchu+' · ':'')+`🎁 ${dateBonusNote||'Thưởng ngày '+dateStr}${shiftCount>1?' ×'+shiftCount+' ca':''}`;
       }
-      emp.processedRows.push({...row,vao:row.vao,ra:row.ra,vaoEffective:vao,raEffective:ra,workedMins,lateMins,lateFromStart,diffFromEnd,baseWage,pLate3k,bonusAmt,otEarnings,lateDeductMoney,shiftCount,statusBadge,statusLabel,shiftName,ghuchu,expectedSalaryWage});
+      emp.processedRows.push({...row,vao:row.vao,ra:row.ra,vaoEffective:vao,raEffective:ra,workedMins,lateMins,lateFromStart,diffFromEnd,baseWage,pLate3k,bonusAmt,otEarnings,lateDeductMoney,shiftCount,statusBadge,statusLabel,shiftName,ghuchu,expectedSalaryWage,shiftStart,shiftEnd,shiftGrace,otMode});
     });
 
     const totalEarlyDeduct=emp.processedRows.reduce((t,r)=>t+getEarlyDeduct(r),0);
@@ -619,13 +637,13 @@ function renderOverview() {
     const deduct=s.totalLateDeduct+s.totalEarlyDeduct;
     const note=s.autoBonus200k>0?'🎉 +200k':(s.totalShifts>25?'🟡 Gần đủ ca':s.workDays>25?'🟡 Gần đủ ngày':'');
     const roleLabel=s.role==='lam_banh'?'🍞 Bếp':'🛍 Bán hàng';
-    const wv=wageState[emp.empName]??s.wageHour;
+    const wv=wageExpr[emp.empName]??(wageState[emp.empName]??s.wageHour);
     return `<tr class="${i===currentEmpIndex?'selected-row':''}" onclick="selectEmp(${i})" style="cursor:pointer">
       <td class="c-muted">${i+1}</td>
       <td class="c-bold">${escHtml(emp.empName)}</td>
       <td style="font-size:11px">${roleLabel}</td>
       <td style="font-size:11px;color:var(--text-muted)">${emp.branchLabel||'—'}</td>
-      <td><input type="number" class="wage-emp-inp" value="${wv}" onchange="setWage('${escAttr(emp.empName)}',this.value)" onclick="event.stopPropagation()"></td>
+      <td><input type="text" inputmode="text" class="wage-emp-inp" title="Nhập số hoặc công thức, vd 3500000/(5*30)" value="${escHtml(wv)}" onchange="setWage('${escAttr(emp.empName)}',this.value)" onclick="event.stopPropagation()"></td>
       <td>${s.workDays}</td>
       <td><strong>${s.totalShifts}</strong></td>
       <td class="${s.lateDays+s.earlyDays>0?'c-red':''}">${s.lateDays+s.earlyDays}</td>
@@ -650,7 +668,7 @@ function renderDetail() {
   const bonusTotal=s.totalBonusExtra+s.autoBonus200k;
   document.getElementById('role-select').value=roleState[emp.empName]||'ban_hang';
   const detailWageEl=document.getElementById('detail-wage');
-  if(detailWageEl) detailWageEl.value=wageState[emp.empName]??s.wageHour;
+  if(detailWageEl) detailWageEl.value=wageExpr[emp.empName]??(wageState[emp.empName]??s.wageHour);
 
   document.getElementById('sum-grid').innerHTML=`
     <div class="sum-card"><div class="sum-val">${s.workDays}</div><div class="sum-lbl">Ngày làm</div></div>
@@ -813,188 +831,180 @@ function reportCell(v, opts={}) {
   return xlCell(v, { ...opts, bg: opts.bg||'#FFF200', color: opts.color||'#000000' });
 }
 
+// ── Ô công thức trong thân bảng (giữ style thường, không phải style dòng tổng) ─
+function fCell(f,v,opts={}){
+  const c=xlCell(typeof v==='number'?Math.round(v):0,opts);
+  c.f=String(f).replace(/^=/,''); c.t='n';
+  if(opts.fmt) c.z=opts.fmt;
+  return c;
+}
+// Giờ ghi dạng SỐ (fraction của ngày) để công thức Excel trừ được, hiển thị hh:mm
+function timeCell(t,opts={}){
+  if(!t) return xlCell('—',{align:'center',...opts});
+  const c=xlCell((t.h*60+t.m)/1440,{align:'center',...opts}); c.z='hh:mm'; return c;
+}
+function minToTimeCell(m,opts={}){
+  if(m==null) return xlCell('—',{align:'center',...opts});
+  const c=xlCell(m/1440,{align:'center',...opts}); c.z='hh:mm'; return c;
+}
+
+// Bề rộng cột theo tên (px)
+const REPORT_COL_W={'Ngày':80,'Thứ':42,'Chi nhánh':82,'Giờ Vào':65,'Giờ Ra':65,'Số ca':55,
+  'Ca / Trạng thái':175,'Ca bắt đầu':72,'Ca kết thúc':75,'Trễ (phút)':64,'Phút phạt':64,
+  'Về sớm (phút)':78,'OT (phút)':64,'Báo trước':62,'Thưởng (₫)':95,'Trừ trễ (₫)':95,
+  'Trừ về sớm (₫)':110,'Phạt 3k (₫)':95,'Phạt ca vô trễ (phút)':125,'Phạt ca vô trễ (₫)':115,'Ghi chú':190};
+
 function buildReportSheet(emp) {
   const s=emp.stats;
+  const isBep = s.role==='lam_banh';
   const ws={}; let R=0;
-  const COLS=['Ngày','Thứ','Chi nhánh','Giờ Vào','Giờ Ra','Ca / Trạng thái',
-              'Trễ (phút)','Phút phạt','Về sớm (phút)','OT (phút)','Báo trước',
-              'Thưởng (₫)','Trừ trễ (₫)','Trừ về sớm (₫)','Phạt 3k (₫)',
-              'Phạt ca vô trễ (phút)','Phạt ca vô trễ (₫)','Ghi chú'];
+
+  // ── Bố cục cột: bán hàng có "Số ca", bếp có "Thưởng" + "Phạt ca vô trễ" ──
+  const COLS=['Ngày','Thứ','Chi nhánh','Giờ Vào','Giờ Ra',
+    ...(isBep?[]:['Số ca']),
+    'Ca / Trạng thái','Ca bắt đầu','Ca kết thúc',
+    'Trễ (phút)','Phút phạt','Về sớm (phút)','OT (phút)','Báo trước',
+    ...(isBep?['Thưởng (₫)']:[]),
+    'Trừ trễ (₫)','Trừ về sớm (₫)','Phạt 3k (₫)',
+    ...(isBep?['Phạt ca vô trễ (phút)','Phạt ca vô trễ (₫)']:[]),
+    'Ghi chú'];
+  const C=n=>XLSX.utils.encode_col(COLS.indexOf(n)); // tên cột → chữ cái Excel
+
   const rows=emp.processedRows.filter(r=>!(r.statusBadge==='vang'&&!r.vao&&!r.ra));
   const firstDataRow=16;
   const lastDataRow=firstDataRow+rows.length-1;
-  const sumLateDeduct=rows.reduce((total,r)=>total+(r.lateDeductMoney||0),0);
-  const sumEarlyDeduct=rows.reduce((total,r)=>total+getEarlyDeduct(r),0);
-  const sumBonus=rows.reduce((total,r)=>total+(r.bonusAmt||0),0);
-  const sumPenalty=rows.reduce((total,r)=>total+(r.pLate3k||0),0);
-  const finalRow=15+rows.length;
+  const finalRow=15+rows.length;              // dòng TỔNG CỘNG (0-based)
+  const WAGE='$J$2';                          // ô Lương/giờ ở khối thông tin
+  const rg=n=>`${C(n)}${firstDataRow}:${C(n)}${lastDataRow}`;
 
-  // Fill the report canvas so empty cells render as the same white paper as the template.
+  const sumLateDeduct=rows.reduce((t,r)=>t+(r.lateDeductMoney||0),0);
+  const sumEarlyDeduct=rows.reduce((t,r)=>t+getEarlyDeduct(r),0);
+  const sumBonus=rows.reduce((t,r)=>t+(r.bonusAmt||0),0);
+  const sumPenalty=rows.reduce((t,r)=>t+(r.pLate3k||0),0);
+
+  // Nền trắng cho toàn bộ vùng báo cáo
   for(let row=0;row<=finalRow;row++) for(let col=0;col<COLS.length;col++) setCell(ws,row,col,xlCell(''));
 
-  // Thông tin và các chỉ tiêu tóm tắt theo đúng bố cục sheet báo cáo mẫu.
+  // ── Khối thông tin + chỉ tiêu tóm tắt (cột A..J, không đổi theo loại NV) ──
   [
     [],
-    [subHdr('Tên nhân viên'),boldCell(emp.empName),'','',subHdr('Loại NV'),boldCell(s.role==='lam_banh'?'Làm bánh/Bếp':'Bán hàng'),'','',subHdr('Lương/giờ'),boldCell(s.wageHour,NUM)],
+    [subHdr('Tên nhân viên'),boldCell(emp.empName),'','',subHdr('Loại NV'),boldCell(isBep?'Làm bánh/Bếp':'Bán hàng'),'','',subHdr('Lương/giờ'),boldCell(s.wageHour,NUM)],
     [subHdr('Nơi làm'),boldCell(emp.branchLabel),'','',subHdr('Tổng ca'),boldCell(s.totalShifts),'','',subHdr('Ngày làm'),boldCell(s.workDays)],
     [],
-    [reportCell('Tổng số ngày',{bold:true}),reportCell(s.workDays,{bold:true,align:'right'})],
-    [reportCell('Làm thêm giờ',{bold:true}),reportCell(Math.round(s.totalOTEarnings),{bold:true,align:'right',fmt:NUM})],
-    [reportCell('Trừ đi trễ/về sớm',{bold:true}),fmlCell(`=SUM(M${firstDataRow}:N${lastDataRow})`,-Math.round(sumLateDeduct+sumEarlyDeduct),NUM)],
-    [reportCell('Thưởng',{bold:true}),fmlCell(`=SUM(L${firstDataRow}:L${lastDataRow})`,Math.round(sumBonus),NUM)],
+    [reportCell('Tổng số ngày',{bold:true}),fmlCell(`=COUNTA(${rg('Ngày')})`,s.workDays)],
+    [reportCell('Làm thêm giờ',{bold:true}),fmlCell(`=ROUND(SUM(${rg('OT (phút)')})*${WAGE}/60,0)`,Math.round(s.totalOTEarnings),NUM)],
+    [reportCell('Trừ đi trễ/về sớm',{bold:true}),fmlCell(`=SUM(${rg('Trừ trễ (₫)')})+SUM(${rg('Trừ về sớm (₫)')})`,-Math.round(sumLateDeduct+sumEarlyDeduct),NUM)],
+    [reportCell('Thưởng',{bold:true}), isBep
+      ? fmlCell(`=SUM(${rg('Thưởng (₫)')})`,Math.round(sumBonus),NUM)
+      : reportCell(Math.round(sumBonus),{bold:true,align:'right',fmt:NUM})],
     [reportCell('Chuyên cần',{bold:true}),reportCell(s.autoBonus200k,{bold:true,align:'right',fmt:NUM})],
-    [reportCell('Phạt',{bold:true}),fmlCell(`=SUM(O${firstDataRow}:Q${lastDataRow})`,-Math.round(sumPenalty),NUM)],
+    [reportCell('Phạt',{bold:true}),fmlCell(`=SUM(${rg('Phạt 3k (₫)')})`,-Math.round(sumPenalty),NUM)],
     [reportCell('Lương tính theo ca',{bold:true}),reportCell(Math.round(s.totalExpectedSalary),{bold:true,align:'right',fmt:NUM})],
     [reportCell('Ứng',{bold:true}),reportCell(0,{bold:true,align:'right',fmt:NUM})],
     [reportCell('Còn lại',{bold:true,color:'#DC2626'}),fmlCell('=SUM(B6:B11)-B12',Math.round(s.grossWage),NUM)],
     [],
-  ].forEach(row=>{ row.forEach((cell,C)=>setCell(ws,R,C,typeof cell==='string'?xlCell(cell):cell)); R++; });
+  ].forEach(row=>{ row.forEach((cell,ci)=>setCell(ws,R,ci,typeof cell==='string'?xlCell(cell):cell)); R++; });
 
-  COLS.forEach((col,C)=>setCell(ws,R,C,reportCell(col,{bold:true,align:'center'}))); R++;
-  let sumLate=0,sumPenaltyMins=0,sumEarly=0,sumOT=0;
+  // ── Header bảng chi tiết ────────────────────────────────────────────────
+  COLS.forEach((col,ci)=>setCell(ws,R,ci,reportCell(col,{bold:true,align:'center'}))); R++;
+
+  // ── Dòng dữ liệu: mọi cột tính toán đều là CÔNG THỨC EXCEL ──────────────
   rows.forEach(r=>{
+    const rr=R+1;                                    // số dòng Excel (1-based)
+    const vIn=`${C('Giờ Vào')}${rr}`, vOut=`${C('Giờ Ra')}${rr}`;
+    const cS=`${C('Ca bắt đầu')}${rr}`, cE=`${C('Ca kết thúc')}${rr}`;
+    const fLate=`${C('Trễ (phút)')}${rr}`, fPen=`${C('Phút phạt')}${rr}`;
+    const fEarly=`${C('Về sớm (phút)')}${rr}`, fOT=`${C('OT (phút)')}${rr}`;
+    const fNoti=`${C('Báo trước')}${rr}`, f3k=`${C('Phạt 3k (₫)')}${rr}`;
+    const hasShift=r.shiftStart!=null && (r.vaoEffective||r.vao) && (r.raEffective||r.ra);
+    const grace=r.shiftGrace??3;
+
     const earlyMins=r.diffFromEnd<0?Math.abs(r.diffFromEnd):0;
     const otMins=s.wageHour>0?Math.round((r.otEarnings||0)/(s.wageHour/60)):0;
     const earlyDeduct=getEarlyDeduct(r);
-    sumLate+=r.lateFromStart||0; sumPenaltyMins+=r.lateMins||0;
-    sumEarly+=earlyMins; sumOT+=otMins;
-    [xlCell(r.dateStr),xlCell(r.thu),xlCell(BRANCHES[r.branch]?.label||''),
-     xlCell(fmtTime(r.vaoEffective||r.vao)),xlCell(fmtTime(r.raEffective||r.ra)),xlCell(r.statusLabel),
-     r.lateFromStart>0?redCell(-(r.lateFromStart)):xlCell(0),
-     r.lateMins>0?redCell(-(r.lateMins)):xlCell(0),
-     earlyMins>0?redCell(-earlyMins):xlCell(0),
-     otMins>0?greenCell(otMins):xlCell(0),
-     xlCell(r.lateMins>0?(notificationState[emp.empName+'|'+r.dateStr]?'Có':'Không'):'—'),
-     r.bonusAmt>0?greenCell(Math.round(r.bonusAmt),NUM):xlCell(0),
-     r.lateDeductMoney>0?redCell(-Math.round(r.lateDeductMoney),NUM):xlCell(0),
-     earlyDeduct>0?redCell(-earlyDeduct,NUM):xlCell(0),
-     r.pLate3k>0?redCell(-Math.round(r.pLate3k),NUM):xlCell(0),
-     xlCell(0),xlCell(0,NUM),xlCell(r.ghuchu||''),
-    ].forEach((cell,C)=>setCell(ws,R,C,cell)); R++;
-  });
-  [totCell('TỔNG CỘNG'),totCell(''),totCell(''),totCell(''),totCell(''),totCell(''),
-   totCell(-sumLate),totCell(-sumPenaltyMins),totCell(-sumEarly),totCell(sumOT),totCell(''),
-   totCell(Math.round(sumBonus),NUM),totCell(-Math.round(sumLateDeduct),NUM),
-   totCell(-Math.round(sumEarlyDeduct),NUM),totCell(-Math.round(sumPenalty),NUM),
-   totCell(0),totCell(0,NUM),totCell(''),
-  ].forEach((cell,C)=>setCell(ws,R,C,cell));
 
-  ws['!cols']=[80,42,82,65,65,175,60,58,75,60,62,95,95,110,85,110,110,190].map(w=>({wpx:w}));
+    // Số phút vượt quá giờ tan ca (dùng cho OT)
+    const lateOut=`MAX(0,ROUND((${vOut}-${cE})*1440,0))`;
+    const earlyIn=`MAX(0,ROUND((${cS}-${vIn})*1440,0))`;
+    let otFormula='0';
+    if(hasShift){
+      if(r.otMode==='bep')     otFormula=`=MIN(${lateOut},60)+MAX(0,${lateOut}-60)*2`;
+      else if(r.otMode==='bep_le') otFormula=`=MIN(${lateOut},60)+MAX(0,${lateOut}-60)*2+${earlyIn}`;
+      else if(r.otMode==='bh_le')  otFormula=`=${lateOut}+${earlyIn}`;
+    }
+
+    const cells={
+      'Ngày':xlCell(r.dateStr),
+      'Thứ':xlCell(r.thu),
+      'Chi nhánh':xlCell(BRANCHES[r.branch]?.label||''),
+      'Giờ Vào':timeCell(r.vaoEffective||r.vao),
+      'Giờ Ra':timeCell(r.raEffective||r.ra),
+      'Số ca':xlCell(r.shiftCount||0,{align:'center'}),
+      'Ca / Trạng thái':xlCell(r.statusLabel),
+      'Ca bắt đầu':minToTimeCell(r.shiftStart),
+      'Ca kết thúc':minToTimeCell(r.shiftEnd),
+      // Trễ = -(Giờ Vào − Ca bắt đầu), quy ra phút; không trễ thì 0
+      'Trễ (phút)':hasShift
+        ? fCell(`=-MAX(0,ROUND((${vIn}-${cS})*1440,0))`,-(r.lateFromStart||0),{color:'#DC2626'})
+        : xlCell(0),
+      // Phút phạt = phần trễ vượt quá 3 phút miễn trừ, tối đa 60 phút
+      'Phút phạt':hasShift
+        ? fCell(`=-MIN(60,MAX(0,-${fLate}-${grace}))`,-(r.lateMins||0),{color:'#DC2626'})
+        : xlCell(0),
+      // Về sớm = -(Ca kết thúc − Giờ Ra)
+      'Về sớm (phút)':hasShift
+        ? fCell(`=-MAX(0,ROUND((${cE}-${vOut})*1440,0))`,-earlyMins,{color:'#DC2626'})
+        : xlCell(0),
+      'OT (phút)':otFormula==='0'
+        ? xlCell(0)
+        : fCell(otFormula,otMins,{color:'#059669'}),
+      'Báo trước':xlCell(r.lateMins>0?(notificationState[emp.empName+'|'+r.dateStr]?'Có':'Không'):'—'),
+      'Thưởng (₫)':r.bonusAmt>0?greenCell(Math.round(r.bonusAmt),NUM):xlCell(0,NUM),
+      // Trừ trễ = số phút trễ × (lương giờ ÷ 60)
+      'Trừ trễ (₫)':hasShift
+        ? fCell(`=ROUND(${fLate}*${WAGE}/60,0)`,-Math.round(r.lateDeductMoney||0),{color:'#DC2626',fmt:NUM})
+        : xlCell(0,NUM),
+      // Trừ về sớm = số phút về sớm × (lương giờ ÷ 60)
+      'Trừ về sớm (₫)':hasShift
+        ? fCell(`=ROUND(${fEarly}*${WAGE}/60,0)`,-Math.round(earlyDeduct),{color:'#DC2626',fmt:NUM})
+        : xlCell(0,NUM),
+      // Phạt 3k = phút phạt × 3.000₫, miễn nếu có báo trước
+      'Phạt 3k (₫)':hasShift
+        ? fCell(`=IF(${fNoti}="Có",0,${fPen}*3000)`,-Math.round(r.pLate3k||0),{color:'#DC2626',fmt:NUM})
+        : xlCell(0,NUM),
+      // Bếp: hiển thị lại phần phạt vô trễ (cùng quy tắc, không cộng thêm vào tổng)
+      'Phạt ca vô trễ (phút)':hasShift?fCell(`=${fPen}`,-(r.lateMins||0),{color:'#DC2626'}):xlCell(0),
+      'Phạt ca vô trễ (₫)':hasShift?fCell(`=${f3k}`,-Math.round(r.pLate3k||0),{color:'#DC2626',fmt:NUM}):xlCell(0,NUM),
+      'Ghi chú':xlCell(r.ghuchu||''),
+    };
+    COLS.forEach((n,ci)=>setCell(ws,R,ci,cells[n])); R++;
+  });
+
+  // ── Dòng TỔNG CỘNG: SUM theo cột ────────────────────────────────────────
+  const SUMCOLS=['Số ca','Trễ (phút)','Phút phạt','Về sớm (phút)','OT (phút)','Thưởng (₫)',
+                 'Trừ trễ (₫)','Trừ về sớm (₫)','Phạt 3k (₫)','Phạt ca vô trễ (phút)','Phạt ca vô trễ (₫)'];
+  const totFallback={
+    'Số ca':s.totalShifts,
+    'Trễ (phút)':-rows.reduce((t,r)=>t+(r.lateFromStart||0),0),
+    'Phút phạt':-rows.reduce((t,r)=>t+(r.lateMins||0),0),
+    'Về sớm (phút)':-rows.reduce((t,r)=>t+(r.diffFromEnd<0?Math.abs(r.diffFromEnd):0),0),
+    'OT (phút)':rows.reduce((t,r)=>t+(s.wageHour>0?Math.round((r.otEarnings||0)/(s.wageHour/60)):0),0),
+    'Thưởng (₫)':Math.round(sumBonus),
+    'Trừ trễ (₫)':-Math.round(sumLateDeduct),
+    'Trừ về sớm (₫)':-Math.round(sumEarlyDeduct),
+    'Phạt 3k (₫)':-Math.round(sumPenalty),
+    'Phạt ca vô trễ (phút)':-rows.reduce((t,r)=>t+(r.lateMins||0),0),
+    'Phạt ca vô trễ (₫)':-Math.round(sumPenalty),
+  };
+  COLS.forEach((n,ci)=>{
+    if(n==='Ngày') return setCell(ws,R,ci,totCell('TỔNG CỘNG'));
+    if(SUMCOLS.includes(n) && rows.length)
+      return setCell(ws,R,ci,fmlCell(`=SUM(${rg(n)})`,totFallback[n],n.includes('₫')?NUM:undefined));
+    setCell(ws,R,ci,totCell(''));
+  });
+
+  ws['!cols']=COLS.map(n=>({wpx:REPORT_COL_W[n]||90}));
   ws['!merges']=[{s:{r:1,c:1},e:{r:1,c:3}},{s:{r:1,c:5},e:{r:1,c:7}},{s:{r:2,c:1},e:{r:2,c:3}},{s:{r:2,c:5},e:{r:2,c:7}}];
-  return ws;
-}
-
-function buildStyledEmpSheet(emp) {
-  const s=emp.stats; const wm=(s.wageHour||22000)/60;
-  const ws={}; let R=0;
-  const COLS=['Ngày','Thứ','Chi nhánh','Giờ Vào','Giờ Ra','Ca / Trạng thái',
-              'Trễ (phút)','Phút phạt','Về sớm (phút)','OT (phút)','Báo trước',
-              'Thưởng (₫)','Lương gốc (₫)','Trừ trễ (₫)','Trừ về sớm (₫)','Phạt 3k (₫)',
-              'Lương ngày (₫)','Ghi chú'];
-
-  // Columns: G=Trễ, H=Phút phạt, I=Về sớm, J=OT, L=Thưởng, M=Lương gốc, N=Trừ trễ, P=Phạt3k, Q=Lương ngày
-  const INFO_ROWS=8;
-  const DS=INFO_ROWS+2; // Excel row data start (1-based): info(8)+header(1)+1 = 10
-
-  // Pre-compute aggregates từ processedRows
-  const filtRows=emp.processedRows.filter(r=>!(r.statusBadge==='vang'&&!r.vao&&!r.ra));
-  const DE=DS+filtRows.length-1; // last data row (Excel)
-  let aLateM=0,aPenM=0,aOTM=0,aBonus=0,aPen3k=0;
-  filtRows.forEach(r=>{
-    aLateM+=(r.lateFromStart||0); aPenM+=(r.lateMins||0);
-    aOTM+=wm>0?Math.round(r.otEarnings/wm):0;
-    aBonus+=(r.bonusAmt||0); aPen3k+=(r.pLate3k||0);
-  });
-  const chdVal=s.role==='lam_banh'?s.workDays:s.totalShifts;
-  const chdLabel=s.role==='lam_banh'?'ngày':'ca';
-  // Ngưỡng phải khớp autoBonus200k: bán hàng cần TRÊN 30 ca (≥31), bếp cần ≥30 ngày
-  const chdNeed=s.role==='lam_banh'?30:31;
-  const chdOK=s.autoBonus200k>0;
-  const chdStatus=chdOK?`🏆 ĐẠT (${chdVal}/${chdNeed} ${chdLabel})`:`❌ Chưa đủ (${chdVal}/${chdNeed} ${chdLabel})`;
-  const detailFinalRow=INFO_ROWS+1+filtRows.length+1;
-  const chdColor=chdOK?'#059669':'#DC2626';
-
-  // Preserve a white worksheet background for blank cells in style-aware exports.
-  for(let row=0;row<=detailFinalRow;row++) for(let col=0;col<COLS.length;col++) setCell(ws,row,col,xlCell(''));
-
-  // ─ Thông tin NV (8 dòng header) ────────────────────────────────────────
-  const infoRows=[
-    // Row 0: Tên NV / Loại NV / Lương giờ
-    [subHdr('Tên nhân viên'),xlCell(emp.empName,{bold:true,sz:12}),'','',
-     subHdr('Loại NV'),xlCell(s.role==='lam_banh'?'Làm bánh/Bếp':'Bán hàng',{bold:true}),'','',
-     subHdr('Lương/giờ'),boldCell(s.wageHour,NUM)],
-    // Row 1: Nơi làm / Tổng ca / Ngày làm
-    [subHdr('Nơi làm'),xlCell(emp.branchLabel,{bold:true}),'','',
-     subHdr('Tổng ca'),boldCell(s.totalShifts),'','',
-     subHdr('Ngày làm'),boldCell(s.workDays)],
-    // Row 2: empty
-    [],
-    // Row 3: Tổng trễ / Tổng phút phạt / Phạt 3k
-    [subHdr('Tổng trễ (phút)'),fmlCell(`=-SUMIF(G${DS}:G${DE},"<0")`,aLateM),'','',
-     subHdr('Tổng phút phạt'),fmlCell(`=-SUMIF(H${DS}:H${DE},"<0")`,aPenM),'','',
-     subHdr('Phạt 3k (₫)'),fmlCell(`=-SUMIF(P${DS}:P${DE},"<0")`,Math.round(aPen3k),NUM)],
-    // Row 4: Tổng thưởng / 200k / Chuyên cần
-    [subHdr('Tổng thưởng (₫)'),fmlCell(`=SUMIF(L${DS}:L${DE},">0")`,Math.round(aBonus),NUM),'','',
-     subHdr('Thưởng 200k'),boldCell(s.autoBonus200k,NUM),'','',
-     subHdr('Chuyên cần'),xlCell(chdStatus,{bold:true,color:chdColor})],
-    // Row 5: empty
-    [],
-    // Row 6: Lương gốc tổng / Thực nhận
-    [subHdr('Lương gốc (₫)'),fmlCell(`=SUMIF(M${DS}:M${DE},">0")`,Math.round(s.totalExpectedSalary),NUM),'','',
-     subHdr('Tổng OT (phút)'),fmlCell(`=SUMIF(J${DS}:J${DE},">0")`,aOTM),'','',
-     subHdr('Thực nhận (₫)'),totCell(Math.round(s.grossWage),NUM)],
-    // Row 7: empty
-    [],
-  ];
-  infoRows.forEach(row=>{ row.forEach((c,ci)=>setCell(ws,R,ci,typeof c==='string'?xlCell(c):c)); R++; });
-
-  // ─ Header bảng chi tiết ──────────────────────────────────────────────
-  COLS.forEach((c,ci)=>setCell(ws,R,ci,hdr(c))); R++;
-
-  // ─ Data rows ─────────────────────────────────────────────────────────
-    let sumLateM=0,sumPenM=0,sumEarlyM=0,sumOTM=0,sumBase=0,sumLateD=0,sumEarlyD=0,sumBonus=0,sumPen3k=0,sumDayWage=0;
-  emp.processedRows.forEach(r=>{
-    if(r.statusBadge==='vang'&&!r.vao&&!r.ra) return;
-    const nk=emp.empName+'|'+r.dateStr;
-    const earlyMins=r.diffFromEnd<0?Math.abs(r.diffFromEnd):0;
-    const otMins=wm>0?Math.round(r.otEarnings/wm):0;
-    const earlyDeduct=getEarlyDeduct(r);
-    const dayWage=Math.round(getDayWage(r));
-    sumLateM+=(r.lateFromStart||0); sumPenM+=(r.lateMins||0); sumEarlyM+=earlyMins; sumOTM+=otMins;
-    sumBase+=(r.expectedSalaryWage||0); sumLateD+=r.lateDeductMoney||0; sumEarlyD+=earlyDeduct;
-    sumBonus+=r.bonusAmt||0; sumPen3k+=(r.pLate3k||0); sumDayWage+=dayWage;
-    [xlCell(r.dateStr), xlCell(r.thu),
-     xlCell(BRANCHES[r.branch]?.label||''),
-     xlCell(fmtTime(r.vaoEffective||r.vao)), xlCell(fmtTime(r.raEffective||r.ra)),
-     xlCell(r.statusLabel),
-     r.lateFromStart>0?redCell(-(r.lateFromStart)):xlCell(0),
-     r.lateMins>0?redCell(-(r.lateMins)):xlCell(0),
-     earlyMins>0?redCell(-earlyMins):xlCell(0),
-     otMins>0?greenCell(otMins):xlCell(0),
-     xlCell(r.lateMins>0?(notificationState[nk]?'Có':'Không'):'—'),
-     r.bonusAmt>0?greenCell(Math.round(r.bonusAmt),NUM):xlCell(0),
-     boldCell(Math.round(r.expectedSalaryWage)||0,NUM),
-     (r.lateDeductMoney||0)>0?redCell(-Math.round(r.lateDeductMoney),NUM):xlCell(0),
-     earlyDeduct>0?redCell(-earlyDeduct,NUM):xlCell(0),
-     (r.pLate3k||0)>0?redCell(-Math.round(r.pLate3k),NUM):xlCell(0),
-     totCell(dayWage,NUM),
-     xlCell(r.ghuchu||''),
-    ].forEach((c,ci)=>setCell(ws,R,ci,c)); R++;
-  });
-
-  // ─ Hàng tổng ─────────────────────────────────────────────────────────
-  [totCell('TỔNG CỘNG'),totCell(''),totCell(''),totCell(''),totCell(''),totCell(''),
-   totCell(sumLateM?-sumLateM:0), totCell(sumPenM||0),
-   totCell(sumEarlyM?-sumEarlyM:0), totCell(sumOTM||0),
-   totCell(''), totCell(Math.round(sumBonus),NUM),
-   totCell(Math.round(sumBase),NUM),
-   totCell(sumLateD?-Math.round(sumLateD):0,NUM),
-   totCell(sumEarlyD?-Math.round(sumEarlyD):0,NUM),
-   totCell(sumPen3k?-Math.round(sumPen3k):0,NUM),
-   totCell(Math.round(sumDayWage),NUM), totCell(''),
-  ].forEach((c,ci)=>setCell(ws,R,ci,c));
-
-  ws['!cols']=[80,40,80,65,75,155,60,55,70,60,60,100,110,100,110,90,110,180].map(w=>({wpx:w}));
   return ws;
 }
 
@@ -1064,16 +1074,15 @@ function buildStyledSummarySheet() {
 
 function sanitize(n){return n.replace(/[:\\\\/\?\*\[\]]/g,'').slice(0,31);}
 
-function appendEmployeeSheets(wb, emp, reportName, detailName) {
+function appendEmployeeSheets(wb, emp, reportName) {
   XLSX.utils.book_append_sheet(wb,buildReportSheet(emp),sanitize(reportName));
-  XLSX.utils.book_append_sheet(wb,buildStyledEmpSheet(emp),sanitize(detailName));
 }
 
 function exportCurrentEmployee() {
   if(!allEmployeesData.length) return;
   const emp=allEmployeesData[currentEmpIndex];
   const wb=XLSX.utils.book_new();
-  appendEmployeeSheets(wb,emp,'Báo cáo','Chi tiết tính toán');
+  appendEmployeeSheets(wb,emp,'Báo cáo');
   XLSX.writeFile(wb,`BangLuong_${emp.empName.replace(/\s+/g,'_')}.xlsx`);
 }
 
@@ -1088,7 +1097,7 @@ async function exportAllInOne() {
   allEmployeesData.forEach(emp=>{
     let sn=sanitize(emp.empName);
     if(used[sn]){used[sn]++;sn=sn.slice(0,28)+'_'+used[sn];}else used[sn]=1;
-    appendEmployeeSheets(wbAll,emp,`BC_${sn}`,`CT_${sn}`);
+    appendEmployeeSheets(wbAll,emp,sn);
   });
   const allBuf=XLSX.write(wbAll,{bookType:'xlsx',type:'array',cellStyles:true});
 
@@ -1100,7 +1109,7 @@ async function exportAllInOne() {
     const wbEmp=XLSX.utils.book_new();
     let sn=sanitize(emp.empName);
     if(used2[sn]){used2[sn]++;sn=sn.slice(0,28)+'_'+used2[sn];}else used2[sn]=1;
-    appendEmployeeSheets(wbEmp,emp,'Báo cáo','Chi tiết tính toán');
+    appendEmployeeSheets(wbEmp,emp,'Báo cáo');
     const empBuf=XLSX.write(wbEmp,{bookType:'xlsx',type:'array',cellStyles:true});
     zip.file(`BangLuong_${emp.empName.replace(/\s+/g,'_')}.xlsx`, empBuf);
   });

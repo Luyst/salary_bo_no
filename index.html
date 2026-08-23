@@ -169,7 +169,7 @@
   <!-- SETTINGS -->
   <div class="panel">
     <div class="settings-row">
-      <div class="field"><label>Lương mặc định / giờ</label><div style="position:relative"><input type="number" id="default-wage" class="inp inp-sm" value="22000"><span style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:10px;color:var(--text-muted)">₫</span></div></div>
+      <div class="field"><label>Lương mặc định / giờ</label><div style="position:relative"><input type="text" id="default-wage" class="inp inp-sm" value="22000" title="Nhập số hoặc công thức, vd 3500000/(5*30)"><span style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:10px;color:var(--text-muted)">₫</span></div></div>
       <div class="rule-note">📌 Lương = giờ thực × lương/giờ · Trễ phút nào trừ phút đó · Grace 3 phút chỉ miễn phạt 3k · Trễ không báo +3k/phút (tối đa 60') · Bán hàng >30 ca: +200k · Bếp ≥30 ngày: +200k · Từng NV có thể chỉnh lương/giờ riêng</div>
       <button class="calc-btn" id="calc-btn" onclick="calculate()" disabled>⚡ Tính Lương</button>
     </div>
@@ -213,7 +213,7 @@
       <div class="field" style="flex-direction:row;align-items:center;gap:8px">
         <label style="font-size:10px;color:var(--text-muted);white-space:nowrap">Lương/giờ:</label>
         <div style="position:relative">
-          <input type="number" id="detail-wage" class="inp" style="width:105px;padding-right:22px;font-size:12px" placeholder="22000" onchange="setWageFromDetail(this.value)">
+          <input type="text" id="detail-wage" class="inp" style="width:105px;padding-right:22px;font-size:12px" placeholder="22000" onchange="setWageFromDetail(this.value)">
           <span style="position:absolute;right:7px;top:50%;transform:translateY(-50%);font-size:10px;color:var(--text-muted)">₫</span>
         </div>
       </div>
