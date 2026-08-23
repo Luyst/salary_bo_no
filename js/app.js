@@ -98,7 +98,7 @@ function restoreSnapshot(snapshot={}) {
   clockInOverride=snapshot.clockInOverride||{};
   document.getElementById('default-wage').value=snapshot.defaultWage||22000;
   notesText=snapshot.notesText||''; notesFileName=snapshot.notesFileName||'';
-  const np=parseNotesText(notesText); noteBlocks=np.blocks; noteOrphans=np.orphans;
+  noteRawLines=parseNotesText(notesText);
   renderDateBonusList();
   updateAllZoneStatuses();
   const all=[...branchRaw.dong_da,...branchRaw.hung_vuong,...branchRaw.nui_thanh];
@@ -133,7 +133,7 @@ function resetWorkspace() {
   allEmployeesData=[];
   dateBonus=[];
   notificationState={}; bonusState={}; roleState={}; wageState={}; wageExpr={}; clockOutOverride={}; clockInOverride={};
-  notesText=''; notesFileName=''; noteBlocks=[]; noteOrphans=[]; matchNotesToEmployees(); renderNotesReport();
+  notesText=''; notesFileName=''; noteRawLines=[]; matchNotesToEmployees(); renderNotesReport();
   currentEmpIndex=0;
   document.getElementById('default-wage').value=22000;
   document.getElementById('emp-selector').innerHTML='';
@@ -252,7 +252,7 @@ function setClockIn(name, date, timeStr) {
 // ═══ GHI CHÚ NHÂN VIÊN (file text) ════════════════════
 // Quy ước: mỗi khối ghi chú bắt đầu bằng dòng "-<Tên NV> ..." , các dòng kế
 // tiếp (đến khi gặp dòng trống hoặc dấu "-" mới) là nội dung của người đó.
-let notesText='', notesFileName='';
+let notesText='', notesFileName='', noteRawLines=[];
 let noteBlocks=[], noteOrphans=[], noteMatchReport={matched:[],ambiguous:[],unmatched:[]};
 let empNoteLines={}; // tên NV (đúng như trong dữ liệu chấm công) → mảng dòng ghi chú
 
@@ -264,49 +264,66 @@ function normVn(str){
 }
 
 function parseNotesText(text){
-  const blocks=[], orphans=[];
-  let cur=null;
-  String(text||'').split(/\r?\n/).forEach(rawLine=>{
-    const line=rawLine.replace(/\s+$/,'');
-    if(!line.trim()){ cur=null; return; }                 // dòng trống = hết khối
-    const m=line.match(/^\s*[-–—•]\s*(.+)$/);
-    if(m){ cur={header:m[1].trim(),lines:[m[1].trim()]}; blocks.push(cur); return; }
-    if(cur) cur.lines.push(line.trim());
-    else orphans.push(line.trim());
-  });
-  return {blocks,orphans};
+  return String(text||'').split(/\r?\n/).map(l=>l.replace(/\s+$/,''));
 }
 
-// Ghép tên trong ghi chú với nhân viên: so số token trùng từ đầu tên
+// So tên nhân viên với phần đầu của một dòng: đếm số từ trùng liên tiếp
+function matchEmpPrefix(line, emps){
+  const hTok=normVn(line).split(' ').filter(Boolean);
+  let best=[],bestKey=-1,bestK=0;
+  emps.forEach(e=>{
+    let k=0; while(k<e.tok.length&&k<hTok.length&&e.tok[k]===hTok[k]) k++;
+    if(!k) return;
+    const key=k*10+(k===e.tok.length?1:0);            // ưu tiên khớp trọn tên
+    if(key>bestKey){bestKey=key;best=[e];bestK=k;}
+    else if(key===bestKey) best.push(e);
+  });
+  return {best,k:bestK,full:bestKey>=0&&bestKey%10===1};
+}
+
+// Cắt khối + ghép vào nhân viên (chạy lại mỗi khi danh sách NV thay đổi)
 function matchNotesToEmployees(){
-  empNoteLines={}; noteMatchReport={matched:[],ambiguous:[],unmatched:[]};
+  empNoteLines={}; noteBlocks=[]; noteOrphans=[];
+  noteMatchReport={matched:[],ambiguous:[],unmatched:[]};
   const emps=allEmployeesData.map(e=>({name:e.empName,tok:normVn(e.empName).split(' ').filter(Boolean)}));
+  const DASH=/^\s*[-\u2010\u2011\u2012\u2013\u2014\u2015\u2022\u00b7*]\s*(.+)$/;
+  // Word đôi khi nuốt dấu "-" (bullet tự động): nếu cả file không có dòng nào
+  // bắt đầu bằng gạch đầu dòng thì coi dòng mở đầu bằng đúng tên NV là khối mới
+  const hasDash=noteRawLines.some(l=>DASH.test(l));
+  let cur=null;
+  noteRawLines.forEach(line=>{
+    if(!line.trim()){ cur=null; return; }                // dòng trống = hết khối
+    const m=line.match(DASH);
+    let header=null;
+    if(m) header=m[1].trim();
+    else if(!hasDash&&emps.length){
+      const r=matchEmpPrefix(line,emps);
+      if(r.full&&r.best.length===1) header=line.trim();
+    }
+    if(header!==null){ cur={header,lines:[header]}; noteBlocks.push(cur); return; }
+    if(cur) cur.lines.push(line.trim()); else noteOrphans.push(line.trim());
+  });
+
   noteBlocks.forEach(block=>{
-    const hTok=normVn(block.header).split(' ').filter(Boolean);
-    let best=[],bestKey=-1;
-    emps.forEach(e=>{
-      let k=0; while(k<e.tok.length&&k<hTok.length&&e.tok[k]===hTok[k]) k++;
-      if(!k) return;
-      const key=k*10+(k===e.tok.length?1:0);           // ưu tiên khớp trọn tên
-      if(key>bestKey){bestKey=key;best=[e];}
-      else if(key===bestKey) best.push(e);
-    });
+    const r=matchEmpPrefix(block.header,emps);
     const words=block.header.split(/\s+/);
-    const k=Math.max(1,Math.floor(bestKey/10));
     const shortName=block.header.split(/[0-9(]/)[0].trim()||block.header;
-    if(!best.length){ noteMatchReport.unmatched.push({noteName:shortName,header:block.header}); return; }
-    if(best.length>1){ noteMatchReport.ambiguous.push({noteName:words.slice(0,k).join(' '),header:block.header,cands:best.map(b=>b.name)}); return; }
-    const emp=best[0].name;
+    if(!r.best.length){ noteMatchReport.unmatched.push({noteName:shortName,header:block.header}); return; }
+    if(r.best.length>1){ noteMatchReport.ambiguous.push({noteName:words.slice(0,Math.max(1,r.k)).join(' '),header:block.header,cands:r.best.map(b=>b.name)}); return; }
+    const emp=r.best[0].name;
     (empNoteLines[emp]=empNoteLines[emp]||[]).push(...block.lines);
-    noteMatchReport.matched.push({noteName:words.slice(0,k).join(' '),empName:emp,lines:block.lines.length,partial:k<best[0].tok.length});
+    noteMatchReport.matched.push({noteName:words.slice(0,Math.max(1,r.k)).join(' '),empName:emp,lines:block.lines.length,partial:!r.full});
   });
 }
 
 function renderNotesReport(){
   const el=document.getElementById('notes-report'); if(!el) return;
   const st=document.getElementById('status-notes');
-  if(st) st.textContent=notesFileName?`✅ ${notesFileName} · ${noteBlocks.length} khối`:'';
-  if(!noteBlocks.length&&!noteOrphans.length){ el.className='db-empty'; el.textContent='Chưa có ghi chú nào'; return; }
+  if(st) st.textContent=notesFileName
+    ? (noteBlocks.length?`✅ ${notesFileName} · ${noteBlocks.length} khối`
+                        :`⚠️ ${notesFileName} · đọc được ${noteRawLines.filter(l=>l.trim()).length} dòng nhưng không thấy khối nào`)
+    : '';
+  if(!noteRawLines.length&&!noteBlocks.length){ el.className='db-empty'; el.textContent='Chưa có ghi chú nào'; return; }
   const r=noteMatchReport;
   const li=(items,fn)=>items.map(fn).join('');
   el.className='';
@@ -325,28 +342,47 @@ function renderNotesReport(){
 
 function applyNotesText(text,fileName){
   notesText=text; notesFileName=fileName||'';
-  const p=parseNotesText(text); noteBlocks=p.blocks; noteOrphans=p.orphans;
+  noteRawLines=parseNotesText(text);
   matchNotesToEmployees(); renderNotesReport(); markDirty();
 }
 
 function clearNotes(){
-  notesText=''; notesFileName=''; noteBlocks=[]; noteOrphans=[];
+  notesText=''; notesFileName=''; noteRawLines=[]; noteBlocks=[]; noteOrphans=[];
   matchNotesToEmployees(); renderNotesReport(); markDirty();
 }
 
 // Đọc text từ .txt/.md, hoặc rút text từ .docx (dùng JSZip đã có sẵn)
+function decodeXmlEntities(t){
+  return t.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"')
+          .replace(/&apos;/g,"'").replace(/&#(\d+);/g,(_,d)=>String.fromCharCode(+d))
+          .replace(/&amp;/g,'&');
+}
+async function docxToText(file){
+  let zip;
+  try { zip=await JSZip.loadAsync(await file.arrayBuffer()); }
+  catch(e){ throw new Error('File .docx hỏng hoặc không phải định dạng Word (.docx)'); }
+  const entry=zip.file('word/document.xml');
+  if(!entry) throw new Error('Không tìm thấy nội dung trong file .docx');
+  const xml=await entry.async('string');
+  const body=xml.split(/<w:body[\s>]/)[1]||xml;
+  // Mỗi <w:p> là một đoạn = một dòng; <w:p/> rỗng = dòng trống
+  const paras=xml.length?(body.match(/<w:p(?:\s[^>]*)?\/>|<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g)||[]):[];
+  const lines=paras.map(pr=>{
+    const txt=(pr.match(/<w:t(?:\s[^>]*)?>[\s\S]*?<\/w:t>/g)||[])
+      .map(t=>t.replace(/^<w:t(?:\s[^>]*)?>/,'').replace(/<\/w:t>$/,'')).join('');
+    return decodeXmlEntities(txt.replace(/<w:tab\/>/g,' ')).trim();
+  });
+  if(!lines.join('').trim()) throw new Error('File .docx không có chữ nào đọc được');
+  return lines.join('\n');
+}
 async function readNoteFile(file){
-  if(/\.docx$/i.test(file.name)){
-    const zip=await JSZip.loadAsync(await file.arrayBuffer());
-    const entry=zip.file('word/document.xml');
-    if(!entry) throw new Error('Không đọc được nội dung .docx');
-    const xml=await entry.async('string');
-    return xml.replace(/<w:p[ >][\s\S]*?(?=<w:p[ >]|$)/g,m=>m.replace(/<[^>]+>/g,'')+'\n')
-              .replace(/<[^>]+>/g,'')
-              .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&')
-              .replace(/&quot;/g,'"').replace(/&apos;/g,"'");
-  }
-  return await file.text();
+  if(/\.docx$/i.test(file.name)) return await docxToText(file);
+  if(/\.doc$/i.test(file.name))
+    throw new Error('File .doc (Word cũ) chưa hỗ trợ — hãy lưu lại thành .docx hoặc .txt');
+  const txt=await file.text();
+  if(txt.indexOf('\u0000')>=0 && txt.indexOf('\u0000')<2000)
+    throw new Error('File này không phải văn bản thuần — hãy dùng .txt, .md hoặc .docx');
+  return txt;
 }
 
 function setupNotesZone(){
