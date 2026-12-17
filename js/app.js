@@ -1355,11 +1355,11 @@ function exportCurrentEmployee() {
   XLSX.writeFile(wb,`BangLuong_${emp.empName.replace(/\s+/g,'_')}.xlsx`);
 }
 
-async function exportAllInOne() {
-  if(!allEmployeesData.length) return;
-  const d=new Date(); const tag=`${d.getDate().toString().padStart(2,'0')}-${(d.getMonth()+1).toString().padStart(2,'0')}-${d.getFullYear()}`;
-
-  // ── 1. File tổng hợp ─────────────────────────────────────────────────
+function exportDateTag() {
+  const d=new Date(); return `${d.getDate().toString().padStart(2,'0')}-${(d.getMonth()+1).toString().padStart(2,'0')}-${d.getFullYear()}`;
+}
+// File tổng hợp (sheet Tổng Hợp + từng NV) dạng ArrayBuffer — dùng cho Xuất Tổng Hợp và gửi Claude
+function buildSummaryWorkbookBuffer() {
   const wbAll=XLSX.utils.book_new();
   // Dựng sheet từng người trước để lấy vị trí ô, rồi sheet Tổng Hợp trỏ tham chiếu sang
   const used={};
@@ -1372,9 +1372,15 @@ async function exportAllInOne() {
   XLSX.utils.book_append_sheet(wbAll,buildStyledSummarySheet(built),'Tổng Hợp');
   if(noteBlocks.length) XLSX.utils.book_append_sheet(wbAll,buildNotesReportSheet(),'Ghi chú');
   built.forEach(b=>XLSX.utils.book_append_sheet(wbAll,b.ws,b.sheetName));
-  const allBuf=XLSX.write(wbAll,{bookType:'xlsx',type:'array',cellStyles:true});
+  return XLSX.write(wbAll,{bookType:'xlsx',type:'array',cellStyles:true});
+}
 
-  // ── 2. ZIP ────────────────────────────────────────────────────────────
+async function exportAllInOne() {
+  if(!allEmployeesData.length) return;
+  const tag=exportDateTag();
+  const allBuf=buildSummaryWorkbookBuffer();
+
+  // ── ZIP ────────────────────────────────────────────────────────────
   const zip=new JSZip();
   zip.file(`BangLuong_TatCa_${tag}.xlsx`, allBuf);
   const used2={};
