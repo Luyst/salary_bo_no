@@ -170,7 +170,7 @@
   <div class="panel">
     <div class="settings-row">
       <div class="field"><label>Lương THÁNG mặc định</label><div style="position:relative"><input type="text" id="default-wage" class="inp inp-sm" value="3300000" title="Nhập số hoặc công thức, vd 3300000+300000"><span style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:10px;color:var(--text-muted)">₫</span></div></div>
-      <div class="rule-note">📌 <strong>Lương/giờ = Lương tháng ÷ 30 ÷ 10</strong> (làm bánh) hoặc <strong>÷ 30 ÷ 5</strong> (bán hàng) · Lương = giờ thực × lương/giờ · Trễ phút nào trừ phút đó · Grace 3 phút chỉ miễn phạt 3k · Trễ không báo +3k/phút (tối đa 60') · Bán hàng >30 ca: +200k · Bếp ≥30 ngày: +200k · Từng NV có thể chỉnh lương tháng riêng</div>
+      <div class="rule-note">📌 <strong>Lương, tiền ăn, giờ bếp, BHXH, ứng, thưởng/phạt lấy từ file ghi chú</strong> (ô lương bên dưới chỉ dùng khi ghi chú không có) · <strong>Bếp</strong>: lương tháng ÷ 30 × (ngày làm + 1), giờ cố định cả ngày, OT giờ đầu x1 rồi x2, tiền ăn 750k ÷ 30 × ngày (về trước 13h30 không tính), đủ tháng +200k · <strong>Bán hàng</strong>: lương tháng ÷ 30 × số ca, OT chỉ ngày ghi chú cho phép, ≥20 ca +200k · Trễ phút nào trừ phút đó · Trễ quá 3 phút không xin phép +3k/phút (tối đa 60')</div>
       <button class="calc-btn" id="calc-btn" onclick="calculate()" disabled>⚡ Tính Lương</button>
     </div>
   </div>
@@ -202,6 +202,18 @@
       </div>
     </div>
     <input type="file" id="file-notes" accept=".txt,.md,.markdown,.docx,.text">
+    <div class="db-row" style="align-items:stretch;margin-top:10px">
+      <div class="drop-zone" id="drop-kitchen" style="flex:1;min-width:220px" onclick="document.getElementById('file-kitchen').click()">
+        <div class="icon">⏰</div><strong style="font-size:11px">File phạt trễ của bếp</strong><br>.xlsx (phút vô ca trễ, trừ ×2 lương giờ)
+        <div class="dstatus" id="status-kitchen"></div>
+      </div>
+      <div style="flex:2;min-width:260px;display:flex;flex-direction:column;gap:6px">
+        <div id="kitchen-report"></div>
+        <div><button class="exp-btn" style="font-size:11px" onclick="clearKitchenLate()">🗑 Xoá file phạt bếp</button></div>
+      </div>
+    </div>
+    <input type="file" id="file-kitchen" accept=".xlsx,.xls">
+    <div id="alias-panel" style="margin-top:10px"></div>
   </div>
 
 
@@ -270,6 +282,10 @@
           <option value="lam_banh">🍞 Làm bánh/Bếp</option>
         </select>
       </div>
+      <div class="field" style="flex-direction:row;align-items:center;gap:8px">
+        <label style="font-size:10px;color:var(--text-muted);white-space:nowrap" title="Cùng một người chấm công dưới 2 tên">Gộp vào:</label>
+        <select id="alias-select" class="inp" style="padding:6px 8px;font-size:11px;max-width:140px" onchange="mergeCurrentInto(this.value)"></select>
+      </div>
       <button class="exp-btn" onclick="exportCurrentEmployee()">📥 Xuất 1 NV</button>
       <button class="exp-btn primary" onclick="exportAllInOne()">📦 Xuất Tổng Hợp</button>
     </div>
@@ -311,7 +327,7 @@
   </div>
 </div>
 
+<script src="js/note-rules.js"></script>
 <script src="js/app.js"></script>
-<script type="module" src="js/claude.js"></script>
 </body>
 </html>
