@@ -937,7 +937,11 @@ function calculate() {
         dateBonusNote = dateBonus.filter(db=>db.date===dateStr).map(db=>db.note).filter(Boolean).join(', ');
         // bonusAmt sẽ tính sau khi biết shiftCount (thưởng × số ca)
 
-        const shift=isBep?kitchenShift(prof,br):detectShift(vaoMin,raMin,br,role,row.sessions||[]);
+        let shift=isBep?kitchenShift(prof,br):detectShift(vaoMin,raMin,br,role,row.sessions||[]);
+        // Ngày thường: bán hàng ca 1 về từ 15h → tính 2 ca rồi trừ về sớm (như kế toán).
+        // Ngày được tính tăng ca / ngày lễ thì giữ 1 ca + tăng ca, để không đẩy bậc thưởng lễ.
+        if(shift&&!isBep&&!hourlyRate&&!isHoliday&&!isOtDay&&shift.name.startsWith('Ca 1 (')&&raMin>=15*60)
+          shift={ name:'Ca 1+2 (8h–18h)', start:8*60, end:18*60, grace:3 };
         if(shift){
           shiftName=shift.name; shiftCount=isBep?1:countShifts(shiftName);
           shiftStart=shift.start; shiftEnd=shift.end; shiftGrace=shift.grace??3; shiftLunch=shift.lunchBreak||0;
@@ -1058,8 +1062,7 @@ function calculate() {
         else {
           if(doSwap&&punchSwap[swapKey]===undefined) checks.push({lv:'vang',msg:'App tự hiểu lần chấm duy nhất là giờ '+(punchRa?'ra':'vào')});
           if(!isBep&&!hourlyRate&&shiftName){
-            // Tháng 11: về từ 15h trở đi thì kế toán tính 2 ca (trừ về sớm) 3/3 lần; về 14h–14h59 thì vẫn 1 ca
-            if(shiftName.startsWith('Ca 1 (')&&raMin>=15*60) checks.push({lv:'do',msg:'Về giữa ca 2 ('+fmtTime(ra)+'): app tính 1 ca, kế toán thường tính 2 ca trừ về sớm'});
+            if(shiftName.startsWith('Ca 1+2')&&raMin<17*60+30&&!isHoliday&&!isOtDay) checks.push({lv:'vang',msg:'Về giữa ca 2 ('+fmtTime(ra)+'): app tính 2 ca rồi trừ về sớm'});
             if(!isHoliday&&!isOtDay&&shiftStart!=null&&shiftStart-vaoMin>=60) checks.push({lv:'vang',msg:'Đến sớm '+Math.round(shiftStart-vaoMin)+' phút trước ca (ngày thường app không tính tăng ca)'});
             if(shiftName.startsWith('Ca 2 (')&&raMin>=19*60) checks.push({lv:'vang',msg:'Về giữa ca 3 ('+fmtTime(ra)+'): app tính 1 ca, kế toán đôi khi tính 2 ca'});
           }
