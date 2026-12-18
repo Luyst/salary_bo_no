@@ -285,7 +285,7 @@ function parseKitchenLateSheet(raw){
   return res;
 }
 
-const api={normVn,moneyOf,periodFromDates,dayMsOf,dateStrOfMs,parseHeader,parseEmployeeNote,parseGlobalNote,matchShortName,suggestAliases,parseKitchenLateSheet};
+const api={normVn,moneyOf,periodFromDates,dayMsOf,dateStrOfMs,datesIn,parseHeader,parseEmployeeNote,parseGlobalNote,matchShortName,suggestAliases,parseKitchenLateSheet};
 if(typeof module!=='undefined'&&module.exports) module.exports=api;
 root.NoteRules=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

@@ -850,6 +850,13 @@ function calculate() {
 
   allEmployeesData.forEach(emp => {
     const prof=empProfiles[emp.empName]||{items:[],excuseDates:[],otDates:[],unparsed:[],info:[]};
+    // Dòng ghi chú chưa hiểu mà có nhắc ngày → gắn cảnh báo vào đúng ngày đó
+    const noteDateMap={};
+    [...(prof.unparsed||[]),...(prof.info||[])].forEach(line=>{
+      NoteRules.datesIn(line).forEach(dm=>{ const ms=NoteRules.dayMsOf(dm,payPeriod); if(ms==null) return;
+        const k=NoteRules.dateStrOfMs(ms); (noteDateMap[k]=noteDateMap[k]||[]).push(line); });
+    });
+    const usedNoteDates=new Set();
     const role=roleOf(emp.empName);
     const isBep=role==='lam_banh';
     const fulltime=!isBep&&!!prof.fulltime;
@@ -1043,11 +1050,37 @@ function calculate() {
         totalLateFileDeduct+=lateFileDeduct; totalLateFileMins+=lateFileMins;
         ghuchu=(ghuchu?ghuchu+' · ':'')+`⏰ Vô ca trễ ${lateFileMins}' (file phạt bếp)`;
       }
-      emp.processedRows.push({...row,vao:punchVao,ra:punchRa,swapped:doSwap,vaoEffective:vao,raEffective:ra,workedMins,lateMins,lateFromStart,diffFromEnd,baseWage,pLate3k,bonusAmt,otEarnings,lateDeductMoney,earlyDeductMoney,lateFileMins,lateFileDeduct:lateFileMins?lateFileDeduct:0,excused,shiftCount,statusBadge,statusLabel,shiftName,ghuchu,expectedSalaryWage,shiftStart,shiftEnd,shiftGrace,otMode,shiftLunch,stdHours:wageHour>0?expectedSalaryWage/wageHour:0});
+      // ── Mức tin cậy của ngày: 'do' = phải kiểm tra, 'vang' = nên liếc qua ──
+      const checks=[];
+      if(noteDateMap[dateStr]){ usedNoteDates.add(dateStr); checks.push({lv:'do',msg:'Ghi chú nhắc ngày này: '+noteDateMap[dateStr].join(' · ')}); }
+      if(!isTrial&&(vao||ra)){
+        if(!vao||!ra) checks.push({lv:'do',msg:vao?'Thiếu giờ ra':'Thiếu giờ vào'});
+        else {
+          if(doSwap&&punchSwap[swapKey]===undefined) checks.push({lv:'vang',msg:'App tự hiểu lần chấm duy nhất là giờ '+(punchRa?'ra':'vào')});
+          if(!isBep&&!hourlyRate&&shiftName){
+            // Tháng 11: về từ 15h trở đi thì kế toán tính 2 ca (trừ về sớm) 3/3 lần; về 14h–14h59 thì vẫn 1 ca
+            if(shiftName.startsWith('Ca 1 (')&&raMin>=15*60) checks.push({lv:'do',msg:'Về giữa ca 2 ('+fmtTime(ra)+'): app tính 1 ca, kế toán thường tính 2 ca trừ về sớm'});
+            if(!isHoliday&&!isOtDay&&shiftStart!=null&&shiftStart-vaoMin>=60) checks.push({lv:'vang',msg:'Đến sớm '+Math.round(shiftStart-vaoMin)+' phút trước ca (ngày thường app không tính tăng ca)'});
+            if(shiftName.startsWith('Ca 2 (')&&raMin>=19*60) checks.push({lv:'vang',msg:'Về giữa ca 3 ('+fmtTime(ra)+'): app tính 1 ca, kế toán đôi khi tính 2 ca'});
+          }
+          if(lateFromStart>=30) checks.push({lv:'vang',msg:'Trễ '+lateFromStart+' phút: xem có được miễn trừ lương không'});
+          if(!isBep&&otEarnings>0&&wageMin>0&&otEarnings/wageMin>=120) checks.push({lv:'vang',msg:'Tăng ca '+Math.round(otEarnings/wageMin)+' phút'});
+        }
+      }
+      emp.processedRows.push({...row,vao:punchVao,ra:punchRa,swapped:doSwap,vaoEffective:vao,raEffective:ra,workedMins,lateMins,lateFromStart,diffFromEnd,baseWage,pLate3k,bonusAmt,otEarnings,lateDeductMoney,earlyDeductMoney,lateFileMins,lateFileDeduct:lateFileMins?lateFileDeduct:0,excused,shiftCount,statusBadge,statusLabel,shiftName,ghuchu,expectedSalaryWage,shiftStart,shiftEnd,shiftGrace,otMode,shiftLunch,checks,stdHours:wageHour>0?expectedSalaryWage/wageHour:0});
     });
 
     const totalEarlyDeduct=emp.processedRows.reduce((t,r)=>t+getEarlyDeduct(r),0);
-    // Bếp: lương = lương tháng ÷ 30 × (số ngày làm + 1); bán hàng: theo số ca
+    // ── Điểm tin cậy của nhân viên (100 = app chắc chắn, kế toán khỏi xem) ──
+    const empChecks=[];
+    if(!empProfiles[emp.empName]) empChecks.push({lv:'do',msg:'Chưa có ghi chú (lương đang mặc định)'});
+    if(noteDuplicates.includes(emp.empName)) empChecks.push({lv:'do',msg:'Có 2 khối ghi chú'});
+    Object.keys(noteDateMap).filter(d=>!usedNoteDates.has(d)).forEach(d=>empChecks.push({lv:'do',msg:'Ghi chú nhắc ngày '+d.slice(0,5)+' (không có dòng chấm công): '+noteDateMap[d].join(' · ')}));
+    (prof.unparsed||[]).filter(l=>!NoteRules.datesIn(l).length).forEach(l=>empChecks.push({lv:'do',msg:'Ghi chú chưa tự tính: '+l}));
+    const dayChecks=emp.processedRows.flatMap(r=>r.checks||[]);
+    const nRed=empChecks.filter(c=>c.lv==='do').length+dayChecks.filter(c=>c.lv==='do').length;
+    const nYellow=empChecks.filter(c=>c.lv==='vang').length+dayChecks.filter(c=>c.lv==='vang').length;
+    const confidence=Math.max(0,100-15*nRed-3*nYellow);
     const paidDays=isBep?workDays+1:0;
     const baseSalary=isBep?monthWage/30*paidDays:totalExpectedSalary;
     // Chuyên cần: bếp đủ tháng (ngày làm + 1 ≥ số ngày của kỳ lương), bán hàng ≥ 20 ca
@@ -1072,7 +1105,7 @@ function calculate() {
     emp.stats={workDays,lateDays,earlyDays,otDays,totalShifts,totalPenalty3k,totalBonusExtra,totalOTEarnings,totalLateDeduct,totalEarlyDeduct,
       totalExpectedSalary,autoBonus200k,grossWage,role,wageHour,monthWage,fulltime,hourlyRate,paidDays,baseSalary,periodDays,
       meals,mealDays,noMealDays,allowance:hasMeal?prof.allowance:0,holidayBonus,holidayShifts,noteItems,noteBonus,noteDeduct,advances,bhxh,
-      totalLateFileDeduct,totalLateFileMins,missingOutDays,trialDays,trialPay};
+      totalLateFileDeduct,totalLateFileMins,missingOutDays,trialDays,trialPay,confidence,nRed,nYellow,empChecks};
   });
 
   renderOverview(); renderDetail(); renderAliasPanel();
@@ -1092,6 +1125,7 @@ function renderOverview() {
       !empProfiles[emp.empName]?'⚠️ Chưa có ghi chú':'',
       s.missingOutDays?`⚠️ ${s.missingOutDays} ngày thiếu giờ`:''].filter(Boolean).join(' ');
     const roleLabel=s.role==='lam_banh'?'🍞 Bếp':'🛍 Bán hàng';
+    const confHtml=confidenceBadge(s);
     const wv=wageExpr[emp.empName]??(wageState[emp.empName]??s.monthWage);
     return `<tr class="${i===currentEmpIndex?'selected-row':''}" onclick="selectEmp(${i})" style="cursor:pointer">
       <td class="c-muted">${i+1}</td>
@@ -1108,14 +1142,37 @@ function renderOverview() {
       <td class="${s.totalPenalty3k>0?'c-red':''}">${s.totalPenalty3k>0?'-'+fmtMoney(s.totalPenalty3k):'—'}</td>
       <td class="${bonusTotal>0?'c-green':''}">${bonusTotal>0?'+'+fmtMoney(bonusTotal):'—'}</td>
       <td class="c-bold c-caramel">${fmtMoney(s.grossWage)}</td>
+      <td>${confHtml}</td>
       <td style="font-size:11px;color:var(--caramel)">${note}</td>
     </tr>`;
   }).join('');
 }
 
+// Điểm tin cậy: xanh ≥ 90 (khỏi xem), vàng 70–89 (liếc các ngày vàng), đỏ < 70 (phải xem các ngày đỏ)
+function confidenceLevel(s){ return s.confidence>=90?'xanh':s.confidence>=70?'vang':'do'; }
+function confidenceBadge(s){
+  if(s.confidence===undefined) return '';
+  const lv=confidenceLevel(s);
+  const color={xanh:'var(--green)',vang:'#c99a00',do:'var(--red)'}[lv];
+  const icon={xanh:'🟢',vang:'🟡',do:'🔴'}[lv];
+  const tip=`${s.nRed} mục phải kiểm tra, ${s.nYellow} mục nên xem`;
+  return `<span title="${tip}" style="font-weight:600;color:${color};white-space:nowrap">${icon} ${s.confidence}</span>`;
+}
+
 function selectEmp(i) { currentEmpIndex=i; document.getElementById('emp-selector').value=i; renderDetail(); renderOverview(); document.querySelector('.detail-header').scrollIntoView({behavior:'smooth',block:'start'}); }
 
 function changeEmployee() { currentEmpIndex=parseInt(document.getElementById('emp-selector').value); renderDetail(); renderOverview(); }
+
+// Danh sách mục kế toán cần xem cho một nhân viên (đỏ trước, vàng sau)
+function checkListHtml(emp){
+  const s=emp.stats; if(s.confidence===undefined) return '';
+  const items=[...(s.empChecks||[]).map(c=>({...c,d:''})),
+    ...emp.processedRows.flatMap(r=>(r.checks||[]).map(c=>({...c,d:r.dateStr.slice(0,5)})))];
+  if(!items.length) return `<div class="final-sub" style="color:var(--green)">🟢 Tin cậy ${s.confidence}/100 — không có ngày nào cần xem lại</div>`;
+  items.sort((a,b)=>(a.lv==='do'?0:1)-(b.lv==='do'?0:1));
+  return `<div class="final-sub" style="display:block;margin-top:6px">${confidenceBadge(s)} <strong>Cần kiểm tra:</strong>
+    <ul style="margin:4px 0 0 4px;padding:0;list-style:none">${items.map(c=>`<li style="color:${c.lv==='do'?'var(--red)':'#a07a00'}">${c.lv==='do'?'🔴':'🟡'} ${c.d?'<strong>'+c.d+'</strong> ':''}${escHtml(c.msg)}</li>`).join('')}</ul></div>`;
+}
 
 // ═══ RENDER DETAIL ════════════════════════════════════
 function renderDetail() {
@@ -1161,6 +1218,7 @@ function renderDetail() {
       </div>
       ${unparsed.length?`<div class="final-sub" style="color:var(--caramel)">⚠️ Ghi chú chưa tự tính được, kiểm tra tay: ${unparsed.map(escHtml).join(' · ')}</div>`:''}
       ${!prof?'<div class="final-sub" style="color:var(--caramel)">⚠️ Chưa gắn được ghi chú — lương đang lấy mặc định</div>':''}
+      ${checkListHtml(emp)}
     </div>
     <div style="text-align:right"><div class="final-lbl">Thực nhận</div><div class="final-amount">${fmtMoney(s.grossWage)}</div></div>`;
 
@@ -1209,6 +1267,8 @@ function renderDetail() {
     } else { vaoCell=fmtTime(r.vaoEffective||r.vao); }
 
     const tr=document.createElement('tr');
+    const rc=r.checks||[];
+    if(rc.length){ tr.style.background=rc.some(c=>c.lv==='do')?'rgba(220,60,60,.10)':'rgba(230,180,0,.12)'; tr.title=rc.map(c=>c.msg).join('\n'); }
     tr.innerHTML=`
       <td style="color:var(--text-muted)">${r.dateStr}</td>
       <td style="color:var(--text-dim);font-size:11px">${escHtml(r.thu)}</td>
@@ -1220,7 +1280,7 @@ function renderDetail() {
       <td>${bInp}</td>
       <td>${baseC}</td><td>${lateDeductC}</td><td>${earlyDeductC}</td><td>${pen3kC}</td>
       <td>${dayWageC}</td>
-      <td style="font-size:11px;color:var(--caramel)">${escHtml(r.ghuchu||'')}</td>`;
+      <td style="font-size:11px;color:var(--caramel)">${rc.map(c=>(c.lv==='do'?'🔴 ':'🟡 ')+escHtml(c.msg)).join('<br>')}${rc.length&&r.ghuchu?'<br>':''}${escHtml(r.ghuchu||'')}</td>`;
     tbody.appendChild(tr);
   });
 
@@ -1593,7 +1653,8 @@ function buildStyledSummarySheet(built) {
       dedLate+=r.lateDeductMoney||0;
       dedEarly+=getEarlyDeduct(r);
     });
-    const note=[s.autoBonus200k>0?'🎉 Chuyên cần':'',!empProfiles[emp.empName]?'⚠️ Chưa có ghi chú':'',
+    const conf=s.confidence===undefined?'':`${{xanh:'🟢',vang:'🟡',do:'🔴'}[confidenceLevel(s)]} Tin cậy ${s.confidence}`+(s.nRed+s.nYellow?` (${s.nRed} đỏ, ${s.nYellow} vàng)`:'');
+    const note=[conf,s.autoBonus200k>0?'🎉 Chuyên cần':'',!empProfiles[emp.empName]?'⚠️ Chưa có ghi chú':'',
       s.missingOutDays?`⚠️ ${s.missingOutDays} ngày thiếu giờ`:''].filter(Boolean).join(' ');
     const info=metaOf[emp.empName];
     // Tham chiếu sang sheet cá nhân: 'Tên sheet'!Ô  /  SUM('Tên sheet'!X10:X40)
