@@ -1496,7 +1496,7 @@ function buildReportSheet(emp) {
   // ── Bố cục cột: bán hàng có "Số ca", bếp có "Trừ vô ca trễ" ──
   const COLS=['Ngày','Thứ','Chi nhánh','Giờ Vào','Giờ Ra',
     ...(isBep?[]:['Số ca']),
-    'Ca / Trạng thái','Ca bắt đầu','Ca kết thúc',
+    'Ca bắt đầu','Ca kết thúc',
     'Trễ (phút)','Phút phạt','Về sớm (phút)','OT (phút)','Báo trước',
     'Thưởng (₫)',
     'Trừ trễ (₫)','Trừ về sớm (₫)','Phạt 3k (₫)',
@@ -1591,7 +1591,6 @@ function buildReportSheet(emp) {
       'Giờ Vào':timeCell(r.vaoEffective||r.vao),
       'Giờ Ra':timeCell(r.raEffective||r.ra),
       'Số ca':xlCell(r.shiftCount||0,{align:'center'}),
-      'Ca / Trạng thái':xlCell(r.statusLabel),
       'Ca bắt đầu':minToTimeCell(r.shiftStart),
       'Ca kết thúc':minToTimeCell(r.shiftEnd),
       // Trễ = -(Giờ Vào − Ca bắt đầu), quy ra phút
@@ -1652,7 +1651,7 @@ function buildReportSheet(emp) {
     setCell(ws,R,ci,totCell(''));
   });
 
-  alignCols(ws,headerRowIdx,totalRowIdx,COLS,['Ca / Trạng thái']);
+  alignCols(ws,headerRowIdx,totalRowIdx,COLS,[]);
   // Mỗi cột vừa khít số liệu của nó; cột A, B, E, I, J còn chứa phần thông tin phía trên
   const infoCols=[0,4,8,9];
   const widths=COLS.map((n,c)=>Math.max(headerPx(n),
