@@ -265,6 +265,7 @@ function assignNoteBlocks(headers, names){
   const emps=names.map(name=>({name,tok:normVn(name).split(' ').filter(t=>t&&t!=='bep')}));
   const taken=new Set();
   const tiers=[
+    (h,e)=>h.length>0&&h.join(' ')===e.join(' '),
     (h,e)=>h.length>0&&h.join('')===e.join(''),
     (h,e)=>isSuffix(e,h)||isSuffix(h,e),
   ];
@@ -275,7 +276,7 @@ function assignNoteBlocks(headers, names){
     cands.forEach(c=>c.forEach(n=>{ claims[n]=(claims[n]||0)+1; }));
     cands.forEach((c,i)=>{
       if(!c.length) return;
-      if(c.length===1&&claims[c[0]]===1){ res[i].emp=c[0]; res[i].partial=tier>0; }
+      if(c.length===1&&claims[c[0]]===1){ res[i].emp=c[0]; res[i].partial=tier>1; }
       else res[i].cands=c;
       c.forEach(n=>taken.add(n));
     });
