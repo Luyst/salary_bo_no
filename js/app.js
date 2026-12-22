@@ -1471,8 +1471,7 @@ function buildReportSheet(emp) {
   const ctx={isBep,hasRows,sumLateDeduct,sumEarlyDeduct,sumLateFile,sumPenalty,sumDayBonus,rg:null,rowOf:null};
   const lines=reportSummaryLines(emp,ctx);
   ctx.rowOf=key=>SUMMARY_START+lines.findIndex(l=>l.key===key);
-  const noteBlockRows=noteLines.length?noteLines.length+2:0;   // tiêu đề + các dòng + 1 dòng trống
-  const headerRowIdx=SUMMARY_START+lines.length+noteBlockRows; // 0-based
+  const headerRowIdx=SUMMARY_START+lines.length;       // 0-based
   const firstDataRow=headerRowIdx+2;                   // 1-based
   const lastDataRow=firstDataRow+rows.length-1;
   const totalRowIdx=headerRowIdx+1+rows.length;        // 0-based
@@ -1485,7 +1484,18 @@ function buildReportSheet(emp) {
   // ── Dòng 1: A1 lương tháng (hoặc lương giờ), B1 tiền ăn — sửa ở đây là cả sheet tính lại ──
   setCell(ws,0,0,reportCell(Math.round(s.hourlyRate||s.monthWage),{bold:true,align:'right',fmt:NUM}));
   if(s.allowance) setCell(ws,0,1,reportCell(s.allowance,{bold:true,align:'right',fmt:NUM}));
-  setCell(ws,0,2,xlCell(s.hourlyRate?'← A1: lương/giờ':'← A1: lương tháng'+(s.allowance?', B1: tiền ăn/tháng':''),{color:'#9CA3AF'}));
+  // Ghi chú của nhân viên (từ file text) nằm ngang cùng hàng lương, ô D1 gộp tới cột cuối
+  const NOTE_COL=3, lastCol=COLS.length-1;
+  const noteText=noteLines.map(l=>String(l).trim()).filter(Boolean).join('  |  ');
+  if(noteText){
+    const noteCell=xlCell(noteText,{color:'#B45309'});
+    noteCell.s.alignment.wrapText=true;
+    setCell(ws,0,2,subHdr('GHI CHÚ'));
+    setCell(ws,0,NOTE_COL,noteCell);
+    // Ghi chú dài hơn bề ngang vùng gộp thì tăng chiều cao hàng 1 để không bị cắt chữ
+    const notePx=COLS.slice(NOTE_COL).reduce((t,n)=>t+(REPORT_COL_W[n]||90),0);
+    ws['!rows']=[{hpx:20*Math.max(1,Math.ceil(noteText.length*7.5/notePx))}];
+  }
   R=1;
   [
     [subHdr('Tên nhân viên'),boldCell(emp.empName),'','',subHdr('Loại NV'),boldCell(isBep?'Làm bánh/Bếp':(s.fulltime?'Bán hàng fulltime':'Bán hàng')),'','',
@@ -1495,7 +1505,7 @@ function buildReportSheet(emp) {
      subHdr('Lương/giờ'),fmlCell(s.hourlyRate?'=A1':`=${RP.month}/30/${DIV}`,s.wageHour,'#,##0.00')],
     [subHdr('Ngày làm'),hasRows?fmlCell(`=COUNTA(${rg('Ngày')})`,rows.length):boldCell(0),'','',
      subHdr('Giờ/ngày'),boldCell(DIV),'','',subHdr('Công thức'),xlCell(s.hourlyRate?'Lương = phút làm × lương giờ ÷ 60':`Lương giờ = Lương tháng ÷ 30 ÷ ${DIV}`,{color:'#B45309'})],
-    [],
+    [xlCell(s.hourlyRate?'Sửa lương/giờ ở ô A1, cả sheet tự tính lại':`Sửa lương tháng ở ô A1${s.allowance?', tiền ăn/tháng ở ô B1':''}, cả sheet tự tính lại`,{color:'#9CA3AF'})],
   ].forEach(row=>{ row.forEach((cell,ci)=>setCell(ws,R,ci,typeof cell==='string'?xlCell(cell):cell)); R++; });
   lines.forEach(l=>{
     setCell(ws,R,0,reportCell(l.label,{bold:true,color:l.opts.color}));
@@ -1503,17 +1513,9 @@ function buildReportSheet(emp) {
   });
   R++;
 
-  // ── Ghi chú riêng của nhân viên (từ file text), đặt ngay đầu sheet ───────
-  const merges=[{s:{r:1,c:1},e:{r:1,c:3}},{s:{r:1,c:5},e:{r:1,c:7}},{s:{r:2,c:1},e:{r:2,c:3}},{s:{r:2,c:5},e:{r:2,c:7}}];
-  if(noteLines.length){
-    setCell(ws,R,0,subHdr('GHI CHÚ'));
-    merges.push({s:{r:R,c:0},e:{r:R,c:COLS.length-1}}); R++;
-    noteLines.forEach(line=>{
-      setCell(ws,R,0,xlCell(line,{color:'#B45309'}));
-      merges.push({s:{r:R,c:0},e:{r:R,c:COLS.length-1}}); R++;
-    });
-    R++;                                              // chừa 1 dòng trống
-  }
+  const merges=[{s:{r:1,c:1},e:{r:1,c:3}},{s:{r:1,c:5},e:{r:1,c:7}},{s:{r:2,c:1},e:{r:2,c:3}},{s:{r:2,c:5},e:{r:2,c:7}},
+    {s:{r:4,c:0},e:{r:4,c:7}}];
+  if(noteText) merges.push({s:{r:0,c:NOTE_COL},e:{r:0,c:lastCol}});
 
   // ── Header bảng chi tiết ────────────────────────────────────────────────
   COLS.forEach((col,ci)=>setCell(ws,R,ci,reportCell(col,{bold:true,align:'center'}))); R++;
