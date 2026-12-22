@@ -143,9 +143,9 @@ function parseEmployeeNote(lines, period){
         dates.forEach(d=>{ const ms=dayMsOf(d,period); if(inPeriod(ms,period)) prof.otDates.push(dateStrOfMs(ms)); });
         return used();
       }
-      if(/\bnvsx\b/.test(n)&&amt){ prof.items.push({kind:'thuong',label:line,amount:amt}); return used(); }
+      if(/\bnvsx\b/.test(n)&&amt){ prof.items.push({kind:'thuong',label:line,amount:amt,date:inPeriod(dms,period)?date:null}); return used(); }
       if(/\bthuong\b/.test(n)&&/\+/.test(line)&&amt){
-        if(dms==null||inPeriod(dms,period)) prof.items.push({kind:'thuong',label:line,amount:amt});
+        if(dms==null||inPeriod(dms,period)) prof.items.push({kind:'thuong',label:line,amount:amt,date});
         return used();
       }
       if(amt&&(/-\s*\d/.test(line)||/\btru\b|\bphat\b/.test(n))){
