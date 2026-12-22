@@ -1371,11 +1371,11 @@ function wrapHeader(ws,r,cols){
   cols.forEach((n,c)=>Object.assign(ws[XLSX.utils.encode_cell({r,c})].s.alignment,{wrapText:true,vertical:'center'}));
   (ws['!rows']=ws['!rows']||[])[r]={hpt:2*LINE_PT};
 }
-// Ghi chú trong file xuất chỉ giữ điều các cột khác chưa có (thưởng gì, giờ nhập tay).
-// Xin trễ → "Báo trước", vô ca trễ → cột trừ riêng, thiếu giờ → "Ca / Trạng thái", tính thêm giờ → "OT"
-const NOTE_IN_OTHER_COLS=/^(Xin trễ|Vô ca trễ|Nhập giờ|Ngày tính thêm giờ)/;
-function reportNote(t){
-  return String(t||'').split(' · ').map(stripEmoji).filter(p=>p&&!NOTE_IN_OTHER_COLS.test(p)).join(' · ');
+// Sheet nhân viên không có cột ghi chú: lý do thưởng / giờ nhập tay gắn vào chính ô đó (rê chuột để xem)
+function cellNote(cell,rowNote,pattern){
+  const text=String(rowNote||'').split(' · ').filter(p=>pattern.test(p)).map(stripEmoji).join(', ');
+  if(text){ cell.c=[{a:'Bảng lương',t:text}]; cell.c.hidden=true; }
+  return cell;
 }
 function stripEmoji(t){ return String(t||'').replace(/\p{Extended_Pictographic}\uFE0F?\s*/gu,'').trim(); }
 // Ô công thức (SheetJS lưu công thức KHÔNG có dấu '=' đầu — tự bỏ nếu có)
@@ -1500,8 +1500,7 @@ function buildReportSheet(emp) {
     'Trễ (phút)','Phút phạt','Về sớm (phút)','OT (phút)','Báo trước',
     'Thưởng (₫)',
     'Trừ trễ (₫)','Trừ về sớm (₫)','Phạt 3k (₫)',
-    ...(isBep?['Trừ vô ca trễ (phút)','Trừ vô ca trễ (₫)']:[]),
-    'Ghi chú'];
+    ...(isBep?['Trừ vô ca trễ (phút)','Trừ vô ca trễ (₫)']:[])];
   const C=n=>XLSX.utils.encode_col(COLS.indexOf(n));   // tên cột → chữ cái Excel
 
   // Ngày thử việc tính riêng ở dòng "Thử việc", không nằm trong bảng ngày công
@@ -1623,8 +1622,10 @@ function buildReportSheet(emp) {
       // Phút vô ca trễ lấy từ file phạt trễ của bếp, trừ gấp đôi lương giờ
       'Trừ vô ca trễ (phút)':xlCell(r.lateFileMins||0,{align:'center',color:r.lateFileMins?'#DC2626':undefined}),
       'Trừ vô ca trễ (₫)':!isBep?xlCell(0):fCell(`=-${C('Trừ vô ca trễ (phút)')}${rr}*2*${RP.wage}/60`,-Math.round(r.lateFileDeduct||0),{color:'#DC2626',fmt:NUM_CLR}),
-      'Ghi chú':xlCell(reportNote(r.ghuchu)),
     };
+    cellNote(cells['Thưởng (₫)'],r.ghuchu,/^🎁/u);
+    cellNote(cells['Giờ Vào'],r.ghuchu,/Giờ vào nhập tay/);
+    cellNote(cells['Giờ Ra'],r.ghuchu,/Giờ ra nhập tay/);
     COLS.forEach((n,ci)=>setCell(ws,R,ci,cells[n])); R++;
   });
 
@@ -1651,7 +1652,7 @@ function buildReportSheet(emp) {
     setCell(ws,R,ci,totCell(''));
   });
 
-  alignCols(ws,headerRowIdx,totalRowIdx,COLS,['Ca / Trạng thái','Ghi chú']);
+  alignCols(ws,headerRowIdx,totalRowIdx,COLS,['Ca / Trạng thái']);
   // Mỗi cột vừa khít số liệu của nó; cột A, B, E, I, J còn chứa phần thông tin phía trên
   const infoCols=[0,4,8,9];
   const widths=COLS.map((n,c)=>Math.max(headerPx(n),
