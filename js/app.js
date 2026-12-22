@@ -1368,31 +1368,36 @@ function toggleNoti(n,d,checked){const k=n+'|'+d;notificationState[k]=checked===
 function updateBonus(n,d,v){bonusState[n+'|'+d]=parseFloat(v)||0;calculate();markDirty();}
 
 // ═══ EXPORT ═══════════════════════════════════════════
-// ── Màu & style cho Excel ──────────────────────────────
-const XL_CLR={headerBg:'FF2C3E50',headerFg:'FFFFFFFF',subHdrBg:'FFD97706',subHdrFg:'FF000000',totBg:'FFFFF3E0',totFg:'FFB45309',redFg:'FFDC2626',greenFg:'FF059669',caramelFg:'FFB45309',mutedFg:'FF9CA3AF',borderClr:'FFD1D5DB'};
+// ── Style cho Excel: theo file lương chính thức của kế toán ──
+// Arial 11, nền trắng, không kẻ ô; chỉ dòng tiêu đề bảng (vàng) và dòng tổng (kem) có nền.
+const XL_LINE='D1D5DB';
+function xlBorder(rgb){ const e={style:'thin',color:{rgb}}; return {top:e,bottom:e,left:e,right:e}; }
 function xlCell(v,opts={}){
   const c={v:v??'',t:typeof v==='number'?'n':'s'};
-  const font={bold:!!opts.bold,sz:opts.sz||11,name:'Arial'};
+  const font={bold:!!opts.bold,sz:11,name:'Arial'};
   if(opts.color) font.color={rgb:opts.color.replace('#','')};
-  const border={top:{style:'thin',color:{rgb:XL_CLR.borderClr}},bottom:{style:'thin',color:{rgb:XL_CLR.borderClr}},left:{style:'thin',color:{rgb:XL_CLR.borderClr}},right:{style:'thin',color:{rgb:XL_CLR.borderClr}}};
-  const alignment={horizontal:opts.align||'left',vertical:'center',wrapText:false};
-  c.s={font,border,alignment,fill:{fgColor:{rgb:(opts.bg||'#FFFFFF').replace('#','')},patternType:'solid'}};
+  const alignment={horizontal:opts.align||'left',vertical:'center',wrapText:!!opts.wrap};
+  c.s={font,alignment,fill:{fgColor:{rgb:(opts.bg||'#FFFFFF').replace('#','')},patternType:'solid'}};
+  if(opts.border) c.s.border=xlBorder(opts.border);
   if(opts.fmt) c.z=opts.fmt;
   return c;
 }
-function hdr(v){return xlCell(v,{bold:true,bg:'#2C3E50',color:'#FFFFFF',sz:11});}
-function subHdr(v){return xlCell(v,{bold:true,bg:'#D97706',color:'#000000',sz:11});}
-function totCell(v,fmt){const c=xlCell(v,{bold:true,bg:'#FFF3E0',color:'#B45309'});if(fmt&&typeof v==='number')c.z=fmt;return c;}
-function redCell(v,fmt){const c=xlCell(v,{color:'#DC2626'});if(fmt&&typeof v==='number')c.z=fmt;return c;}
-function greenCell(v,fmt){const c=xlCell(v,{color:'#059669'});if(fmt&&typeof v==='number')c.z=fmt;return c;}
-function boldCell(v,fmt){const c=xlCell(v,{bold:true});if(fmt&&typeof v==='number')c.z=fmt;return c;}
-// Formula cell: kiểu totCell nhưng có gắn công thức Excel
-// (SheetJS lưu công thức KHÔNG có dấu '=' đầu — tự bỏ nếu có)
-function fmlCell(f,v,fmt){
+const TOT_STYLE={bold:true,bg:'#FFF3E0',color:'#B45309'};
+const KEY_STYLE={bold:true,color:'#B45309'};            // số chính tính bằng công thức
+function hdr(v){return xlCell(v,{bold:true,bg:'#FFF200',align:'center'});}
+function totCell(v,fmt){return xlCell(v,{...TOT_STYLE,fmt:typeof v==='number'?fmt:undefined});}
+function redCell(v,fmt){return xlCell(v,{color:'#DC2626',fmt:typeof v==='number'?fmt:undefined});}
+function greenCell(v,fmt){return xlCell(v,{color:'#059669',fmt:typeof v==='number'?fmt:undefined});}
+function boldCell(v,fmt){return xlCell(v,{bold:true,fmt:typeof v==='number'?fmt:undefined});}
+// Kẻ ô nhạt cho các sheet dạng bảng (Tổng Hợp, Ghi chú)
+function addGridLines(ws){ Object.keys(ws).forEach(k=>{ if(k[0]!=='!') ws[k].s.border=xlBorder(XL_LINE); }); }
+function stripEmoji(t){ return String(t||'').replace(/\p{Extended_Pictographic}\uFE0F?\s*/gu,'').trim(); }
+// Ô công thức (SheetJS lưu công thức KHÔNG có dấu '=' đầu — tự bỏ nếu có)
+function fmlCell(f,v,fmt,style={}){
   // Giá trị cache: tiền làm tròn về đồng, số khác giữ 2 số lẻ (Excel sẽ tính lại khi mở)
   const n=typeof v==='number'?(fmt===NUM?Math.round(v):Math.round(v*100)/100):0;
-  const c=totCell(n,fmt); c.f=String(f).replace(/^=/,''); c.t='n';
-  if(fmt) c.z=fmt; return c;
+  const c=xlCell(n,{...style,fmt}); c.f=String(f).replace(/^=/,'');
+  return c;
 }
 const NUM='#,##0';
 const SHIFT_HOURS=5;   // mỗi ca bán hàng tính 5 giờ công
@@ -1406,10 +1411,6 @@ function setCell(ws,R,C,cell){
   ws['!ref']=XLSX.utils.encode_range(ref);
 }
 
-function reportCell(v, opts={}) {
-  return xlCell(v, { ...opts, bg: opts.bg||'#FFF200', color: opts.color||'#000000' });
-}
-
 // ── Ô công thức trong thân bảng (giữ style thường, không phải style dòng tổng) ─
 function fCell(f,v,opts={}){
   const c=xlCell(typeof v==='number'?Math.round(v):0,opts);
@@ -1420,18 +1421,47 @@ function fCell(f,v,opts={}){
 // Giờ ghi dạng SỐ (fraction của ngày) để công thức Excel trừ được, hiển thị hh:mm
 function timeCell(t,opts={}){
   if(!t) return xlCell('—',{align:'center',...opts});
-  const c=xlCell((t.h*60+t.m)/1440,{align:'center',...opts}); c.z='hh:mm'; return c;
+  const c=xlCell((t.h*60+t.m)/1440,{align:'center',...opts}); c.z='h:mm'; return c;
 }
 function minToTimeCell(m,opts={}){
   if(m==null) return xlCell('—',{align:'center',...opts});
-  const c=xlCell(m/1440,{align:'center',...opts}); c.z='hh:mm'; return c;
+  const c=xlCell(m/1440,{align:'center',...opts}); c.z='h:mm'; return c;
 }
 
 // Bề rộng cột theo tên (px)
-const REPORT_COL_W={'Ngày':125,'Thứ':85,'Chi nhánh':82,'Giờ Vào':65,'Giờ Ra':65,'Số ca':55,
-  'Ca / Trạng thái':175,'Ca bắt đầu':72,'Ca kết thúc':75,'Trễ (phút)':64,'Phút phạt':64,
-  'Về sớm (phút)':78,'OT (phút)':64,'Báo trước':62,'Thưởng (₫)':95,'Trừ trễ (₫)':95,
-  'Trừ về sớm (₫)':110,'Phạt 3k (₫)':95,'Phạt ca vô trễ (phút)':125,'Phạt ca vô trễ (₫)':115,'Ghi chú':190};
+const REPORT_COL_W={'Ngày':135,'Thứ':95,'Chi nhánh':105,'Giờ Vào':90,'Giờ Ra':90,'Số ca':82,
+  'Ca / Trạng thái':215,'Ca bắt đầu':90,'Ca kết thúc':95,'Trễ (phút)':95,'Phút phạt':90,
+  'Về sớm (phút)':110,'OT (phút)':90,'Báo trước':85,'Thưởng (₫)':95,'Trừ trễ (₫)':110,
+  'Trừ về sớm (₫)':116,'Phạt 3k (₫)':110,'Trừ vô ca trễ (phút)':155,'Trừ vô ca trễ (₫)':135,'Ghi chú':227};
+
+// Ghi chú để ở hàng 1 như file chính thức: mỗi ý một ô. Tên, lương và tiền ăn ở dòng
+// tiêu đề đã có ở A1/B1/B2 nên bỏ; "(xin trễ)" cả tháng ghi gọn là XT.
+function noteCellsOf(empName){
+  const out=[];
+  noteBlocks.filter(b=>b.emp===empName).forEach(b=>{
+    if(!b.isPerson){ out.push(...b.lines); return; }
+    if(NoteRules.parseHeader(b.header).excuseAll) out.push('XT');
+    const rest=b.header.replace(/^[^\d]*\d+(\s*\+\s*\d+)?(\s*k\s*\/\s*gi\S*)?/i,'').replace(/\([^)]*\)/g,' ').trim();
+    if(/\d/.test(rest)) out.push(rest);               // quy tắc viết chung dòng với lương
+    out.push(...b.lines.slice(1));
+  });
+  return out.map(l=>l.trim()).filter(Boolean);
+}
+// Số dòng chữ khi bẻ theo từ trong ô rộng px (Arial 11 ≈ 7,5px một ký tự)
+function wrappedLines(text,px){
+  const max=Math.max(4,Math.floor((px-8)/7.5)); let n=1,len=0;
+  text.split(/\s+/).forEach(w=>{
+    if(len&&len+1+w.length>max){ n++; len=0; }
+    len+=(len?1:0)+w.length;
+    while(len>max){ n++; len-=max; }
+  });
+  return n;
+}
+// "dùng đt -50k(20/11)" → "Dùng đt": số tiền đã nằm ở ô bên cạnh
+function noteItemLabel(label){
+  const t=label.replace(/\([^)]*\)/g,' ').replace(/[-+]?\s*\d+(?:[.,]\d+)?\s*(?:k|tri[eệ]u|triuk|tr)(?![\p{L}])/giu,' ').replace(/\s+/g,' ').trim();
+  return t?t[0].toUpperCase()+t.slice(1):label;
+}
 
 // Ô cố định trong sheet báo cáo: A1 = lương tháng (như bảng kế toán), B1 = tiền ăn, J2 = A1
 const RP={ month:'$J$2', wage:'$J$3', shifts:'F3', days:'B4' };
@@ -1442,23 +1472,23 @@ function reportSummaryLines(emp, ctx){
   const rg=n=>ctx.rg(n);                      // vị trí cột chỉ biết sau khi đếm số dòng tóm tắt
   const L=[];   // {key,label,cell(rowNo)}
   const add=(key,label,make,opts={})=>L.push({key,label,make,opts});
-  const F=(f,v,fmt)=>hasRows?fmlCell(f,v,fmt):reportCell(Math.round(v)||0,{bold:true,align:'right',fmt});
-  const V=v=>reportCell(Math.round(v)||0,{bold:true,align:'right',fmt:NUM});
+  const F=(f,v,fmt)=>hasRows?fmlCell(f,v,fmt):xlCell(Math.round(v)||0,{fmt});
+  const V=v=>xlCell(Math.round(v)||0,{fmt:NUM});
   const month=emp.stats.endMonth||(payPeriod?payPeriod.endMonth:'');
   add('days',isBep?'Tổng số ngày':'Tổng số ca',()=>isBep
     ? F(`=COUNTA(${rg('Ngày')})+1`,s.paidDays)
     : F(`=SUM(${rg('Số ca')})`,s.totalShifts));
   add('ot','Làm thêm giờ',()=>F(`=ROUND(SUM(${rg('OT (phút)')})*${RP.wage}/60,0)`,s.totalOTEarnings,NUM));
-  add('deduct','Trừ đi trễ/về sớm',()=>F(`=SUM(${rg('Trừ trễ (₫)')})+SUM(${rg('Trừ về sớm (₫)')})${isBep?`+SUM(${rg('Phạt ca vô trễ (₫)')})`:''}`,
+  add('deduct','Trừ đi trễ/về sớm',()=>F(`=SUM(${rg('Trừ trễ (₫)')})+SUM(${rg('Trừ về sớm (₫)')})${isBep?`+SUM(${rg('Trừ vô ca trễ (₫)')})`:''}`,
     -(sumLateDeduct+sumEarlyDeduct+(isBep?sumLateFile:0)),NUM));
   // Gồm cả thưởng lễ: chi tiết nằm ở cột "Thưởng" của từng ngày
   add('bonus','Thưởng',()=>F(`=SUM(${rg('Thưởng (₫)')})`,sumDayBonus,NUM));
-  s.noteItems.filter(i=>i.kind==='thuong'&&!i.onDay).forEach((i,k)=>add('nb'+k,i.label,()=>V(i.amount)));
+  s.noteItems.filter(i=>i.kind==='thuong'&&!i.onDay).forEach((i,k)=>add('nb'+k,noteItemLabel(i.label),()=>V(i.amount)));
   add('cc','Chuyên cần',r=>hasRows&&!s.hourlyRate
     ? fmlCell(isBep?`=IF(B${ctx.rowOf('days')}>=${s.periodDays},200000,0)`:`=IF(SUM(${rg('Số ca')})>=20,200000,0)`,s.autoBonus200k,NUM)
     : V(s.autoBonus200k));
   add('phat','Phạt',()=>F(`=SUM(${rg('Phạt 3k (₫)')})`,-sumPenalty,NUM));
-  s.noteItems.filter(i=>i.kind==='tru').forEach((i,k)=>add('nd'+k,i.label,()=>V(i.amount)));
+  s.noteItems.filter(i=>i.kind==='tru').forEach((i,k)=>add('nd'+k,noteItemLabel(i.label),()=>V(i.amount)));
   if(s.trialPay) add('trial',`Thử việc (${s.trialDays} ngày)`,()=>fmlCell(`=${RP.month}/30/2*${s.trialDays}${s.allowance?`+$B$1/30*${s.trialDays}`:''}`,s.trialPay,NUM));
   add('luong',`Lương T${month}`,()=>s.hourlyRate
     ? V(s.baseSalary)
@@ -1472,7 +1502,7 @@ function reportSummaryLines(emp, ctx){
   add('ung','Ứng',()=>ung.length
     ? fmlCell('='+ung.map(i=>String(Math.round(i.amount))).join('+').replace(/\+-/g,'-'),s.advances,NUM)
     : V(0));
-  add('conLai','Còn lại',()=>fmlCell(`=SUM(B${ctx.rowOf('ot')}:B${ctx.rowOf('ung')})`,Math.round(s.grossWage),NUM),{color:'#DC2626'});
+  add('conLai','Còn lại',()=>fmlCell(`=SUM(B${ctx.rowOf('ot')}:B${ctx.rowOf('ung')})`,Math.round(s.grossWage),NUM,KEY_STYLE),{color:'#DC2626'});
   return L;
 }
 
@@ -1482,20 +1512,19 @@ function buildReportSheet(emp) {
   const DIV = hoursPerDay(s.role,s.fulltime);   // lương giờ = lương tháng /30/DIV
   const ws={}; let R=0;
 
-  // ── Bố cục cột: bán hàng có "Số ca", bếp có "Phạt ca vô trễ" ──
+  // ── Bố cục cột: bán hàng có "Số ca", bếp có "Trừ vô ca trễ" ──
   const COLS=['Ngày','Thứ','Chi nhánh','Giờ Vào','Giờ Ra',
     ...(isBep?[]:['Số ca']),
     'Ca / Trạng thái','Ca bắt đầu','Ca kết thúc',
     'Trễ (phút)','Phút phạt','Về sớm (phút)','OT (phút)','Báo trước',
     'Thưởng (₫)',
     'Trừ trễ (₫)','Trừ về sớm (₫)','Phạt 3k (₫)',
-    ...(isBep?['Phạt ca vô trễ (phút)','Phạt ca vô trễ (₫)']:[]),
+    ...(isBep?['Trừ vô ca trễ (phút)','Trừ vô ca trễ (₫)']:[]),
     'Ghi chú'];
   const C=n=>XLSX.utils.encode_col(COLS.indexOf(n));   // tên cột → chữ cái Excel
 
   // Ngày thử việc tính riêng ở dòng "Thử việc", không nằm trong bảng ngày công
   const rows=emp.processedRows.filter(r=>!(r.statusBadge==='vang'&&!r.vao&&!r.ra)&&r.statusLabel!=='Thử việc');
-  const noteLines=empNoteLines[emp.empName]||[];       // ghi chú lấy từ file text
   const sumLateDeduct=rows.reduce((t,r)=>t+(r.lateDeductMoney||0),0);
   const sumEarlyDeduct=rows.reduce((t,r)=>t+getEarlyDeduct(r),0);
   const sumDayBonus=rows.reduce((t,r)=>t+getDayBonus(r),0);
@@ -1519,42 +1548,40 @@ function buildReportSheet(emp) {
   for(let row=0;row<=totalRowIdx;row++) for(let col=0;col<COLS.length;col++) setCell(ws,row,col,xlCell(''));
 
   // ── Dòng 1: A1 lương tháng (hoặc lương giờ), B1 tiền ăn — sửa ở đây là cả sheet tính lại ──
-  setCell(ws,0,0,reportCell(Math.round(s.hourlyRate||s.monthWage),{bold:true,align:'right',fmt:NUM}));
-  if(s.allowance) setCell(ws,0,1,reportCell(s.allowance,{bold:true,align:'right',fmt:NUM}));
-  // Ghi chú của nhân viên (từ file text) nằm ngang cùng hàng lương, ô D1 gộp tới cột cuối
-  const NOTE_COL=3, lastCol=COLS.length-1;
-  const noteText=noteLines.map(l=>String(l).trim()).filter(Boolean).join('  |  ');
-  if(noteText){
-    const noteCell=xlCell(noteText,{color:'#B45309'});
-    noteCell.s.alignment.wrapText=true;
-    setCell(ws,0,2,subHdr('GHI CHÚ'));
-    setCell(ws,0,NOTE_COL,noteCell);
-    // Ghi chú dài hơn bề ngang vùng gộp thì tăng chiều cao hàng 1 để không bị cắt chữ
-    const notePx=COLS.slice(NOTE_COL).reduce((t,n)=>t+(REPORT_COL_W[n]||90),0);
-    ws['!rows']=[{hpx:20*Math.max(1,Math.ceil(noteText.length*7.5/notePx))}];
-  }
+  setCell(ws,0,0,xlCell(Math.round(s.hourlyRate||s.monthWage),{fmt:NUM}));
+  if(s.allowance) setCell(ws,0,1,xlCell(s.allowance,{fmt:NUM}));
+  // Ghi chú: mỗi ý một ô, nối tiếp sang phải; nhiều hơn số cột thì phần dư dồn vào ô cuối
+  const noteFrom=s.allowance?2:1, slots=COLS.length-noteFrom;
+  const notes=noteCellsOf(emp.empName);
+  const noteTexts=notes.length>slots?[...notes.slice(0,slots-1),notes.slice(slots-1).join(', ')]:notes;
+  let noteRows=1;
+  noteTexts.forEach((t,i)=>{
+    setCell(ws,0,noteFrom+i,xlCell(t,{wrap:true}));
+    noteRows=Math.max(noteRows,wrappedLines(t,REPORT_COL_W[COLS[noteFrom+i]]||90));
+  });
+  ws['!rows']=[{hpx:4+18*noteRows}];
   R=1;
   [
-    [subHdr('Tên nhân viên'),boldCell(emp.empName),'','',subHdr('Loại NV'),boldCell(isBep?'Làm bánh/Bếp':(s.fulltime?'Bán hàng fulltime':'Bán hàng')),'','',
-     subHdr(s.hourlyRate?'Lương/giờ':'Lương tháng'),fmlCell('=A1',Math.round(s.hourlyRate||s.monthWage),NUM)],
-    [subHdr('Nơi làm'),boldCell(emp.branchLabel),'','',subHdr('Tổng ca'),
-     (isBep||!hasRows)?boldCell(s.totalShifts):fmlCell(`=SUM(${rg('Số ca')})`,s.totalShifts),'','',
-     subHdr('Lương/giờ'),fmlCell(s.hourlyRate?'=A1':`=${RP.month}/30/${DIV}`,s.wageHour,'#,##0.00')],
-    [subHdr('Ngày làm'),hasRows?fmlCell(`=COUNTA(${rg('Ngày')})`,rows.length):boldCell(0),'','',
-     subHdr('Giờ/ngày'),boldCell(DIV)],
+    [boldCell('Tên nhân viên'),boldCell(emp.empName),'','',boldCell('Loại NV'),boldCell(isBep?'Làm bánh/Bếp':(s.fulltime?'Bán hàng fulltime':'Bán hàng')),'','',
+     boldCell(s.hourlyRate?'Lương/giờ':'Lương tháng'),fmlCell('=A1',Math.round(s.hourlyRate||s.monthWage),NUM)],
+    [boldCell('Nơi làm'),boldCell(emp.branchLabel),'','',boldCell('Tổng ca'),
+     (isBep||!hasRows)?boldCell(s.totalShifts):fmlCell(`=SUM(${rg('Số ca')})`,s.totalShifts,undefined,KEY_STYLE),'','',
+     boldCell('Lương/giờ'),fmlCell(s.hourlyRate?'=A1':`=${RP.month}/30/${DIV}`,s.wageHour,'#,##0.00',KEY_STYLE)],
+    [boldCell('Ngày làm'),hasRows?fmlCell(`=COUNTA(${rg('Ngày')})`,rows.length,undefined,KEY_STYLE):boldCell(0),'','',
+     boldCell('Giờ/ngày'),boldCell(DIV)],
     [],
   ].forEach(row=>{ row.forEach((cell,ci)=>setCell(ws,R,ci,typeof cell==='string'?xlCell(cell):cell)); R++; });
   lines.forEach(l=>{
-    setCell(ws,R,0,reportCell(l.label,{bold:true,color:l.opts.color}));
-    setCell(ws,R,1,l.make(R+1)); R++;
+    const value=l.make(R+1); value.s.alignment.horizontal='center'; value.s.border=xlBorder('000000');
+    setCell(ws,R,0,xlCell(l.label,{bold:true,color:l.opts.color,border:'000000'}));
+    setCell(ws,R,1,value); R++;
   });
   R++;
 
   const merges=[{s:{r:1,c:1},e:{r:1,c:3}},{s:{r:1,c:5},e:{r:1,c:7}},{s:{r:2,c:1},e:{r:2,c:3}},{s:{r:2,c:5},e:{r:2,c:7}}];
-  if(noteText) merges.push({s:{r:0,c:NOTE_COL},e:{r:0,c:lastCol}});
 
   // ── Header bảng chi tiết ────────────────────────────────────────────────
-  COLS.forEach((col,ci)=>setCell(ws,R,ci,reportCell(col,{bold:true,align:'center'}))); R++;
+  COLS.forEach((col,ci)=>setCell(ws,R,ci,hdr(col))); R++;
 
   // ── Dòng dữ liệu: mọi cột tính toán đều là CÔNG THỨC EXCEL ──────────────
   rows.forEach(r=>{
@@ -1604,29 +1631,29 @@ function buildReportSheet(emp) {
         : xlCell(0),
       'OT (phút)':otFormula==='0'?xlCell(0):fCell(otFormula,otMins,{color:'#059669'}),
       'Báo trước':xlCell(r.lateMins>0?(r.excused?'Có':'Không'):'—'),
-      'Thưởng (₫)':getDayBonus(r)>0?greenCell(Math.round(getDayBonus(r)),NUM):xlCell(0,NUM),
+      'Thưởng (₫)':getDayBonus(r)>0?greenCell(Math.round(getDayBonus(r)),NUM):xlCell(0,{fmt:NUM}),
       // Trừ trễ = số phút trễ × lương/giờ ÷ 60
       'Trừ trễ (₫)':hasShift
         ? fCell(`=ROUND(${fLate}*${RP.wage}/60,0)`,-Math.round(r.lateDeductMoney||0),{color:'#DC2626',fmt:NUM})
-        : xlCell(0,NUM),
+        : xlCell(0,{fmt:NUM}),
       'Trừ về sớm (₫)':hasShift
         ? fCell(`=ROUND(${fEarly}*${RP.wage}/60,0)`,-Math.round(earlyDeduct),{color:'#DC2626',fmt:NUM})
-        : xlCell(0,NUM),
+        : xlCell(0,{fmt:NUM}),
       // Phạt 3k = phút phạt × 3.000₫, miễn nếu có báo trước
       'Phạt 3k (₫)':hasShift
         ? fCell(`=IF(${fNoti}="Có",0,${fPen}*3000)`,-Math.round(r.pLate3k||0),{color:'#DC2626',fmt:NUM})
-        : xlCell(0,NUM),
+        : xlCell(0,{fmt:NUM}),
       // Phút vô ca trễ lấy từ file phạt trễ của bếp, trừ gấp đôi lương giờ
-      'Phạt ca vô trễ (phút)':xlCell(r.lateFileMins||0,{align:'center',color:r.lateFileMins?'#DC2626':undefined}),
-      'Phạt ca vô trễ (₫)':!isBep?xlCell(0):fCell(`=-${C('Phạt ca vô trễ (phút)')}${rr}*2*${RP.wage}/60`,-Math.round(r.lateFileDeduct||0),{color:'#DC2626',fmt:NUM}),
-      'Ghi chú':xlCell(r.ghuchu||''),
+      'Trừ vô ca trễ (phút)':xlCell(r.lateFileMins||0,{align:'center',color:r.lateFileMins?'#DC2626':undefined}),
+      'Trừ vô ca trễ (₫)':!isBep?xlCell(0):fCell(`=-${C('Trừ vô ca trễ (phút)')}${rr}*2*${RP.wage}/60`,-Math.round(r.lateFileDeduct||0),{color:'#DC2626',fmt:NUM}),
+      'Ghi chú':xlCell(stripEmoji(r.ghuchu)),
     };
     COLS.forEach((n,ci)=>setCell(ws,R,ci,cells[n])); R++;
   });
 
   // ── Dòng TỔNG CỘNG: SUM theo cột ────────────────────────────────────────
   const SUMCOLS=['Số ca','Trễ (phút)','Phút phạt','Về sớm (phút)','OT (phút)','Thưởng (₫)',
-                 'Trừ trễ (₫)','Trừ về sớm (₫)','Phạt 3k (₫)','Phạt ca vô trễ (phút)','Phạt ca vô trễ (₫)'];
+                 'Trừ trễ (₫)','Trừ về sớm (₫)','Phạt 3k (₫)','Trừ vô ca trễ (phút)','Trừ vô ca trễ (₫)'];
   const totFallback={
     'Số ca':s.totalShifts,
     'Trễ (phút)':-rows.reduce((t,r)=>t+(r.lateFromStart||0),0),
@@ -1637,13 +1664,13 @@ function buildReportSheet(emp) {
     'Trừ trễ (₫)':-Math.round(sumLateDeduct),
     'Trừ về sớm (₫)':-Math.round(sumEarlyDeduct),
     'Phạt 3k (₫)':-Math.round(sumPenalty),
-    'Phạt ca vô trễ (phút)':rows.reduce((t,r)=>t+(r.lateFileMins||0),0),
-    'Phạt ca vô trễ (₫)':-Math.round(sumLateFile),
+    'Trừ vô ca trễ (phút)':rows.reduce((t,r)=>t+(r.lateFileMins||0),0),
+    'Trừ vô ca trễ (₫)':-Math.round(sumLateFile),
   };
   COLS.forEach((n,ci)=>{
     if(n==='Ngày') return setCell(ws,R,ci,totCell('TỔNG CỘNG'));
     if(SUMCOLS.includes(n)&&hasRows)
-      return setCell(ws,R,ci,fmlCell(`=SUM(${rg(n)})`,totFallback[n],n.includes('₫')?NUM:undefined));
+      return setCell(ws,R,ci,fmlCell(`=SUM(${rg(n)})`,totFallback[n],n.includes('₫')?NUM:undefined,TOT_STYLE));
     setCell(ws,R,ci,totCell(''));
   });
 
@@ -1692,15 +1719,15 @@ function buildStyledSummarySheet(built) {
     const SH=info?`'${String(info.sheet).replace(/'/g,"''")}'!`:null;
     const ref=(addr,v,fmt)=>SH?fmlCell(`=${SH}${addr}`,v,fmt):(fmt?boldCell(Math.round(v),fmt):xlCell(v));
     const sumRef=(colName,v,fmt)=>{
-      if(!SH||!info.meta.hasRows||!info.meta.col[colName]) return fmt?xlCell(Math.round(v),fmt):xlCell(v);
+      if(!SH||!info.meta.hasRows||!info.meta.col[colName]) return fmt?xlCell(Math.round(v),{fmt}):xlCell(v);
       const L=info.meta.col[colName];
       return fmlCell(`=SUM(${SH}${L}${info.meta.firstDataRow}:${L}${info.meta.lastDataRow})`,v,fmt);
     };
     const monthCell=SC('Lương tháng (₫)')+(R+1);
     const MR=info?info.meta.rows:{};
-    const rowRef=(key,v)=>(SH&&MR[key])?fmlCell(`=${SH}B${MR[key]}`,v,NUM):xlCell(Math.round(v),NUM);
+    const rowRef=(key,v)=>(SH&&MR[key])?fmlCell(`=${SH}B${MR[key]}`,v,NUM):xlCell(Math.round(v),{fmt:NUM});
     const multiRef=(keys,v)=>{ const ks=Object.keys(MR).filter(k=>keys.some(p=>p instanceof RegExp?p.test(k):p===k));
-      return (SH&&ks.length)?fmlCell('='+ks.map(k=>`${SH}B${MR[k]}`).join('+'),v,NUM):xlCell(Math.round(v),NUM); };
+      return (SH&&ks.length)?fmlCell('='+ks.map(k=>`${SH}B${MR[k]}`).join('+'),v,NUM):xlCell(Math.round(v),{fmt:NUM}); };
     const bonusAll=s.totalBonusExtra+s.holidayBonus+s.noteBonus;
 
     [boldCell(emp.empName),
@@ -1708,7 +1735,7 @@ function buildStyledSummarySheet(built) {
      xlCell(emp.branchLabel),
      ref('J2',Math.round(s.monthWage),NUM),
      SH?fmlCell(`=${monthCell}/30/${hoursPerDay(s.role)}`,s.wageHour,'#,##0.00')
-       :xlCell(Math.round(s.wageHour),NUM),
+       :xlCell(Math.round(s.wageHour),{fmt:NUM}),
      ref('B4',s.workDays),
      SH?fmlCell(`=${SH}F3`,s.totalShifts):xlCell(s.totalShifts),
      s.lateDays>0?redCell(s.lateDays):xlCell(0),
@@ -1728,7 +1755,7 @@ function buildStyledSummarySheet(built) {
      multiRef([/^nd\d+$/],s.noteDeduct),
      rowRef('ung',s.advances),
      rowRef('conLai',s.grossWage),
-     xlCell(note),
+     xlCell(stripEmoji(note)),
     ].forEach((c,ci)=>setCell(ws,R,ci,c)); R++;
     sN++; sD+=s.workDays; sShift+=s.totalShifts;
     sLateD+=s.lateDays; sEarlyD+=s.earlyDays; sOTD+=s.otDays;
@@ -1741,7 +1768,7 @@ function buildStyledSummarySheet(built) {
   // ── Dòng tổng: SUM theo cột của chính sheet này ──
   const lastRow=R;                                   // 1-based dòng cuối dữ liệu
   const tot=(name,v,fmt)=>(lastRow>=firstRow)
-    ? fmlCell(`=SUM(${SC(name)}${firstRow}:${SC(name)}${lastRow})`,v,fmt)
+    ? fmlCell(`=SUM(${SC(name)}${firstRow}:${SC(name)}${lastRow})`,v,fmt,TOT_STYLE)
     : totCell(v,fmt);
   [totCell(`TỔNG (${sN} NV)`),totCell(''),totCell(''),totCell(''),totCell(''),
    tot('Ngày làm',sD),tot('Tổng ca',sShift),
@@ -1761,7 +1788,8 @@ function buildStyledSummarySheet(built) {
    totCell(''),
   ].forEach((c,ci)=>setCell(ws,R,ci,c));
 
-  ws['!cols']=[130,90,110,105,90,60,60,65,70,55,80,90,70,110,100,110,100,90,80,90,80,90,90,110,120].map(w=>({wpx:w}));
+  addGridLines(ws);
+  ws['!cols']=[130,110,170,125,115,80,75,80,105,75,120,145,120,115,100,120,100,125,100,105,95,105,95,125,260].map(w=>({wpx:w}));
   return ws;
 }
 
@@ -1772,21 +1800,22 @@ function buildNotesReportSheet(){
   COLS.forEach((c,ci)=>setCell(ws,R,ci,hdr(c))); R++;
   const put=(cells)=>{ cells.forEach((c,ci)=>setCell(ws,R,ci,c)); R++; };
   noteMatchReport.matched.forEach(m=>put([
-    greenCell(m.partial?'✅ Đã gắn (khớp một phần)':'✅ Đã gắn'),
+    xlCell(m.partial?'Đã gắn (khớp một phần)':'Đã gắn'),
     xlCell(m.noteName),boldCell(m.empName),xlCell(m.lines),
     xlCell(m.partial?'Tên trong ghi chú chỉ khớp một phần — kiểm tra lại':'')]));
   noteMatchReport.ambiguous.forEach(m=>put([
-    xlCell('⚠️ Trùng tên, cần chọn',{color:'#B45309'}),
+    xlCell('Trùng tên, cần chọn',{color:'#B45309'}),
     xlCell(m.noteName),xlCell(''),xlCell(''),
     xlCell('Có thể là: '+m.cands.join(' / ')+' — dòng gốc: '+m.header)]));
   noteMatchReport.unmatched.forEach(m=>put([
-    redCell('❌ Chưa tìm được NV'),
+    redCell('Chưa tìm được NV'),
     xlCell(m.noteName),xlCell(''),xlCell(''),xlCell(m.header)]));
   noteOrphans.forEach(line=>put([
-    xlCell('ℹ️ Dòng rời',{color:'#9CA3AF'}),xlCell(''),xlCell(''),xlCell(''),xlCell(line)]));
+    xlCell('Dòng rời'),xlCell(''),xlCell(''),xlCell(''),xlCell(line)]));
   if(R===1) put([xlCell('Chưa có ghi chú nào'),xlCell(''),xlCell(''),xlCell(''),xlCell('')]);
   put([totCell(`TỔNG: ${noteMatchReport.matched.length} đã gắn · ${noteMatchReport.ambiguous.length} trùng tên · ${noteMatchReport.unmatched.length} chưa gắn`),
        totCell(''),totCell(''),totCell(''),totCell('')]);
+  addGridLines(ws);
   ws['!cols']=[190,180,180,70,420].map(w=>({wpx:w}));
   return ws;
 }
