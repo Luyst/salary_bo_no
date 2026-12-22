@@ -1390,7 +1390,7 @@ function minToTimeCell(m,opts={}){
 }
 
 // Bề rộng cột theo tên (px)
-const REPORT_COL_W={'Ngày':80,'Thứ':42,'Chi nhánh':82,'Giờ Vào':65,'Giờ Ra':65,'Số ca':55,
+const REPORT_COL_W={'Ngày':125,'Thứ':85,'Chi nhánh':82,'Giờ Vào':65,'Giờ Ra':65,'Số ca':55,
   'Ca / Trạng thái':175,'Ca bắt đầu':72,'Ca kết thúc':75,'Giờ chuẩn':66,'Trễ (phút)':64,'Phút phạt':64,
   'Về sớm (phút)':78,'OT (phút)':64,'Báo trước':62,'Thưởng (₫)':95,'Trừ trễ (₫)':95,
   'Trừ về sớm (₫)':110,'Phạt 3k (₫)':95,'Phạt ca vô trễ (phút)':125,'Phạt ca vô trễ (₫)':115,'Ghi chú':190};
