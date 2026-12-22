@@ -243,6 +243,46 @@ function matchShortName(short, emps){
   return {emp:cands.length===1?cands[0].name:null,cands:cands.map(c=>c.name)};
 }
 
+// ── Gắn khối ghi chú vào nhân viên ──
+// Phần tên ở đầu dòng tiêu đề: "BẢO NGUYÊN bếp dda 8200+750" → ['bao','nguyen']
+function noteNameTokens(header){
+  let tok=normVn(String(header).split(/[\d(]/)[0]).split(' ').filter(Boolean);
+  if(tok[0]==='bep') tok=tok.slice(1);
+  const cut=tok.findIndex((t,i)=>t==='bep'||t==='fulltime'||(t==='ban'&&tok[i+1]==='hang')||(t==='rep'&&tok[i+1]==='ib'));
+  return cut<0?tok:tok.slice(0,cut);
+}
+function isSuffix(short, long){
+  return short.length>0&&short.length<long.length&&long.slice(-short.length).join(' ')===short.join(' ');
+}
+// Mỗi nhân viên chỉ nhận MỘT khối và chỉ khi tên khớp thật: trùng cả tên, hoặc
+// tên máy chấm công là tên gọi ở cuối ("Truyền" ↔ "MỸ TRUYỀN"). Trùng chữ đầu
+// ("BẢO NGUYÊN" / "Bảo Trân") không tính. Còn phân vân thì để kế toán chọn.
+// headers: dòng tiêu đề từng khối · names: tên NV chưa có ghi chú
+// trả về mảng cùng thứ tự: {emp, partial, cands}
+function assignNoteBlocks(headers, names){
+  const res=headers.map(()=>({emp:null,partial:false,cands:[]}));
+  const heads=headers.map(noteNameTokens);
+  const emps=names.map(name=>({name,tok:normVn(name).split(' ').filter(t=>t&&t!=='bep')}));
+  const taken=new Set();
+  const tiers=[
+    (h,e)=>h.length>0&&h.join('')===e.join(''),
+    (h,e)=>isSuffix(e,h)||isSuffix(h,e),
+  ];
+  tiers.forEach((fits,tier)=>{
+    const cands=heads.map((h,i)=>res[i].emp||res[i].cands.length?[]
+      :emps.filter(e=>!taken.has(e.name)&&fits(h,e.tok)).map(e=>e.name));
+    const claims={};
+    cands.forEach(c=>c.forEach(n=>{ claims[n]=(claims[n]||0)+1; }));
+    cands.forEach((c,i)=>{
+      if(!c.length) return;
+      if(c.length===1&&claims[c[0]]===1){ res[i].emp=c[0]; res[i].partial=tier>0; }
+      else res[i].cands=c;
+      c.forEach(n=>taken.add(n));
+    });
+  });
+  return res;
+}
+
 // Gợi ý những tên chấm công có thể là cùng một người
 function suggestAliases(names){
   const out=[];
@@ -285,7 +325,7 @@ function parseKitchenLateSheet(raw){
   return res;
 }
 
-const api={normVn,moneyOf,periodFromDates,dayMsOf,dateStrOfMs,datesIn,parseHeader,parseEmployeeNote,parseGlobalNote,matchShortName,suggestAliases,parseKitchenLateSheet};
+const api={normVn,moneyOf,periodFromDates,dayMsOf,dateStrOfMs,datesIn,parseHeader,parseEmployeeNote,parseGlobalNote,matchShortName,noteNameTokens,assignNoteBlocks,suggestAliases,parseKitchenLateSheet};
 if(typeof module!=='undefined'&&module.exports) module.exports=api;
 root.NoteRules=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

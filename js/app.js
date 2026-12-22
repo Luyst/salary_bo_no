@@ -340,7 +340,12 @@ function matchNotesToEmployees(){
     if(m) header=m[1].trim();
     else if(!hasDash&&emps.length){
       const r=matchEmpPrefix(line,emps);
-      if(r.full&&r.best.length===1) header=line.trim();
+      // "MỸ QUYÊN bếp 6800+750": tên viết hoa kèm lương cũng là khối mới, kể cả khi
+      // không có trong chấm công, để không dính vào ghi chú của người phía trên.
+      // Dòng tiền như "trả 1000k(25/9)" không phải tên người (nhân viên "Trà").
+      const isMoneyLine=/\d\s*(k|tr)(?![\p{L}]|\s*\/\s*gi)/iu.test(line);
+      const isWageHeader=/^\s*\p{Lu}[\p{Lu}\s.]+(?=[\s(])\D{0,30}\d{4,5}(?!\d)/u.test(line);
+      if(!isMoneyLine&&((r.full&&r.best.length===1)||isWageHeader)) header=line.trim();
     }
     if(header!==null){ cur={header,lines:[header]}; noteBlocks.push(cur); return; }
     if(cur) cur.lines.push(line.trim()); else noteOrphans.push(line.trim());
@@ -351,21 +356,30 @@ function matchNotesToEmployees(){
   const blockCount={};
   noteBlocks.forEach(block=>{
     const prof=NoteRules.parseEmployeeNote(block.lines,payPeriod);
-    const isPerson=!!(prof.monthWage||prof.hourlyRate);
-    const words=block.header.split(/\s+/);
+    block.isPerson=!!(prof.monthWage||prof.hourlyRate);
+    block.key=normVn(block.header);
+    block.manual=Object.prototype.hasOwnProperty.call(noteBlockMap,block.key);   // kế toán đã chọn tay
+  });
+  // Tự gắn các khối có lương, bỏ qua người đã được chọn tay
+  const autoBlocks=noteBlocks.filter(b=>b.isPerson&&!b.manual);
+  const pickedByHand=new Set(noteBlocks.filter(b=>b.manual).map(b=>noteBlockMap[b.key]));
+  const assigned=new Map(NoteRules.assignNoteBlocks(autoBlocks.map(b=>b.header),
+    emps.map(e=>e.name).filter(n=>!pickedByHand.has(n))).map((r,i)=>[autoBlocks[i],r]));
+  noteBlocks.forEach(block=>{
+    const {isPerson,key}=block;
     const shortName=block.header.split(/[0-9(]/)[0].trim()||block.header;
-    const key=normVn(block.header);
-    block.key=key; block.isPerson=isPerson;
-    let emp=null, partial=false, noteName=shortName;
-    if(Object.prototype.hasOwnProperty.call(noteBlockMap,key)){
-      emp=noteBlockMap[key]||null;                    // kế toán đã chọn tay
+    let emp=null, partial=false;
+    if(block.manual){
+      emp=noteBlockMap[key]||null;
       if(emp&&!emps.some(e=>e.name===emp)) emp=null;
-      block.manual=true;
+    } else if(isPerson){
+      const r=assigned.get(block);
+      emp=r.emp; partial=r.partial;
+      if(r.cands.length){ noteMatchReport.ambiguous.push({noteName:shortName,header:block.header,cands:r.cands,key}); return; }
     } else {
+      // Khối không có lương ("-Linh Nga xin nghỉ..."): chỉ nhận khi mở đầu bằng đủ họ tên
       const r=matchEmpPrefix(block.header,emps);
-      noteName=words.slice(0,Math.max(1,r.k)).join(' ');
-      if(r.best.length===1){ emp=r.best[0].name; partial=!r.full; }
-      else if(r.best.length>1&&isPerson){ block.cands=r.best.map(b=>b.name); noteMatchReport.ambiguous.push({noteName,header:block.header,cands:block.cands,key}); return; }
+      if(r.full&&r.best.length===1&&(r.k>1||NoteRules.noteNameTokens(block.header).length===1)) emp=r.best[0].name;
     }
     if(!emp){
       if(isPerson) noteMatchReport.unmatched.push({noteName:shortName,header:block.header,key});
@@ -375,7 +389,7 @@ function matchNotesToEmployees(){
     block.emp=emp;
     (empNoteLines[emp]=empNoteLines[emp]||[]).push(...block.lines);
     blockCount[emp]=(blockCount[emp]||0)+1;
-    noteMatchReport.matched.push({noteName,empName:emp,lines:block.lines.length,partial,key,manual:!!block.manual});
+    noteMatchReport.matched.push({noteName:shortName,empName:emp,lines:block.lines.length,partial,key,manual:!!block.manual});
   });
   noteDuplicates=Object.keys(blockCount).filter(n=>blockCount[n]>1);
 
@@ -463,7 +477,7 @@ function renderNotesReport(){
       ${li(r.matched,m=>`<div style="padding-left:12px;color:var(--text-muted)">• ${escHtml(m.noteName)} → <strong style="color:var(--text)">${escHtml(m.empName)}</strong> (${m.lines} dòng)${m.partial?' <span style="color:var(--caramel)">⚠ khớp một phần</span>':''}${m.manual?' <span style="color:var(--text-dim)">(chọn tay)</span>':''}</div>`)}
       ${dupBlocks.length?`<div style="color:var(--red);margin-top:4px">⚠️ Nhiều khối cùng gắn vào một người — chọn lại người đúng:</div>`+
         li(dupBlocks,b=>`<div style="padding-left:12px">• ${escHtml(b.header)} → ${pick('setNoteBlockEmp',b.key,b.emp)}</div>`):''}
-      ${r.ambiguous.length?`<div style="color:var(--caramel);margin-top:4px">⚠️ Trùng nhiều người: ${r.ambiguous.length}</div>`:''}
+      ${r.ambiguous.length?`<div style="color:var(--caramel);margin-top:4px">⚠️ Trùng tên, chọn đúng người (chưa chọn thì sheet để trống ghi chú): ${r.ambiguous.length}</div>`:''}
       ${li(r.ambiguous,m=>`<div style="padding-left:12px">• ${escHtml(m.header)} → ${pick('setNoteBlockEmp',m.key,'',m.cands)}</div>`)}
       ${r.unmatched.length?`<div style="color:var(--red);margin-top:4px">❌ Không tìm được nhân viên: ${r.unmatched.length}</div>`:''}
       ${li(r.unmatched,m=>`<div style="padding-left:12px">• ${escHtml(m.header)} → ${pick('setNoteBlockEmp',m.key,'')}</div>`)}
@@ -1076,7 +1090,7 @@ function calculate() {
     const totalEarlyDeduct=emp.processedRows.reduce((t,r)=>t+getEarlyDeduct(r),0);
     // ── Điểm tin cậy của nhân viên (100 = app chắc chắn, kế toán khỏi xem) ──
     const empChecks=[];
-    if(!empProfiles[emp.empName]) empChecks.push({lv:'do',msg:'Chưa có ghi chú (lương đang mặc định)'});
+    if(!empProfiles[emp.empName]) empChecks.push({lv:'do',msg:noteMatchReport.ambiguous.some(a=>a.cands.includes(emp.empName))?'Có ghi chú trùng tên, cần chọn đúng người (lương đang mặc định)':'Chưa có ghi chú (lương đang mặc định)'});
     if(noteDuplicates.includes(emp.empName)) empChecks.push({lv:'do',msg:'Có 2 khối ghi chú'});
     Object.keys(noteDateMap).filter(d=>!usedNoteDates.has(d)).forEach(d=>empChecks.push({lv:'do',msg:'Ghi chú nhắc ngày '+d.slice(0,5)+' (không có dòng chấm công): '+noteDateMap[d].join(' · ')}));
     (prof.unparsed||[]).filter(l=>!NoteRules.datesIn(l).length).forEach(l=>empChecks.push({lv:'do',msg:'Ghi chú chưa tự tính: '+l}));
@@ -1750,7 +1764,7 @@ function buildNotesReportSheet(){
     xlCell(m.noteName),boldCell(m.empName),xlCell(m.lines),
     xlCell(m.partial?'Tên trong ghi chú chỉ khớp một phần — kiểm tra lại':'')]));
   noteMatchReport.ambiguous.forEach(m=>put([
-    xlCell('⚠️ Trùng nhiều người',{color:'#B45309'}),
+    xlCell('⚠️ Trùng tên, cần chọn',{color:'#B45309'}),
     xlCell(m.noteName),xlCell(''),xlCell(''),
     xlCell('Có thể là: '+m.cands.join(' / ')+' — dòng gốc: '+m.header)]));
   noteMatchReport.unmatched.forEach(m=>put([
