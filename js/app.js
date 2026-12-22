@@ -898,9 +898,9 @@ function calculate() {
         // Ngày được tính tăng ca / ngày lễ thì giữ 1 ca + tăng ca, để không đẩy bậc thưởng lễ.
         if(shift&&!isBep&&!hourlyRate&&!isOtDay&&shift.name.startsWith('Ca 1 (')&&raMin>=15*60)
           shift={ name:'Ca 1+2 (8h–18h)', start:8*60, end:18*60, grace:3 };
-        // Núi Thành buổi chiều: làm đủ 4 tiếng = 1 ca. Ngày được tính tăng ca giữ luật cũ.
-        if(shift&&!isBep&&!hourlyRate&&!isOtDay&&br==='nui_thanh')
-          shift=ShiftRules.nuiThanhAfternoonShift(shift,vaoMin,raMin,row.sessions||[]);
+        // Núi Thành, ca buổi chiều: làm đủ 5 tiếng = trọn 1 ca, dưới 5 tiếng trừ và phạt như thường
+        if(shift&&!isBep&&!hourlyRate&&br==='nui_thanh')
+          shift=ShiftRules.nuiThanhAfternoonShift(shift,vaoMin,raMin,{sessions:row.sessions||[],otDay:isOtDay});
         if(shift){
           shiftName=shift.name; shiftBase=shift.baseName||shift.name; shiftCount=isBep?1:countShifts(shiftName);
           shiftStart=shift.start; shiftEnd=shift.end; shiftGrace=shift.grace??3;
