@@ -866,7 +866,7 @@ function calculate() {
       let shiftCount=0,otEarnings=0,lateDeductMoney=0,expectedSalaryWage=0,earlyDeductMoney=null;
       // Dữ liệu ca chuẩn để dựng công thức Excel trong sheet báo cáo
       let shiftStart=null,shiftEnd=null,shiftGrace=3,otMode='none';
-      let statusBadge='',statusLabel='',shiftName='',ghuchu='';
+      let statusBadge='',statusLabel='',shiftName='',shiftBase='',ghuchu='';
       let bonusAmt=0;
       const lateFileMins=(vao||ra)?(lateFileOf[dateStr]||0):0;
       const dayMs=NoteRules.dayMsOf(dateStr,payPeriod);
@@ -898,8 +898,11 @@ function calculate() {
         // Ngày được tính tăng ca / ngày lễ thì giữ 1 ca + tăng ca, để không đẩy bậc thưởng lễ.
         if(shift&&!isBep&&!hourlyRate&&!isOtDay&&shift.name.startsWith('Ca 1 (')&&raMin>=15*60)
           shift={ name:'Ca 1+2 (8h–18h)', start:8*60, end:18*60, grace:3 };
+        // Núi Thành buổi chiều: làm đủ 4 tiếng = 1 ca. Ngày được tính tăng ca giữ luật cũ.
+        if(shift&&!isBep&&!hourlyRate&&!isOtDay&&br==='nui_thanh')
+          shift=ShiftRules.nuiThanhAfternoonShift(shift,vaoMin,raMin,row.sessions||[]);
         if(shift){
-          shiftName=shift.name; shiftCount=isBep?1:countShifts(shiftName);
+          shiftName=shift.name; shiftBase=shift.baseName||shift.name; shiftCount=isBep?1:countShifts(shiftName);
           shiftStart=shift.start; shiftEnd=shift.end; shiftGrace=shift.grace??3;
           otMode = isBep ? (prof.otX2===false?'bep1':'bep') : (isOtDay?'bh_le':'none');
           if(isBep) expectedSalaryWage=monthWage/30;          // bếp: lương ngày = lương tháng ÷ 30
@@ -973,7 +976,7 @@ function calculate() {
           const payMinsRaw=Math.max(0,Math.round(payRaMin-payVaoMin));
           // Ca 2+3: +60phút bù overlap
           const payMins=(shift&&shift.paidMins)|| (shiftName.includes('2+3')?payMinsRaw+60:Math.max(0,payMinsRaw-(shift&&shift.lunchBreak||0)));
-          if (shift&&shift.paidMins) workedMins=shift.paidMins;
+          if (shift&&shift.paidMins&&!shift.baseName) workedMins=shift.paidMins;
           baseWage=(payMins/60)*wageHour;
         }
         if(hourlyRate){
@@ -1010,7 +1013,7 @@ function calculate() {
           if(!isBep&&!hourlyRate&&shiftName){
             if(shiftName.startsWith('Ca 1+2')&&raMin<17*60+30&&!isOtDay) checks.push({lv:'vang',msg:'Về giữa ca 2 ('+fmtTime(ra)+'): app tính 2 ca rồi trừ về sớm'});
             if(!isOtDay&&shiftStart!=null&&shiftStart-vaoMin>=60) checks.push({lv:'vang',msg:'Đến sớm '+Math.round(shiftStart-vaoMin)+' phút trước ca (ngày thường app không tính tăng ca)'});
-            if(shiftName.startsWith('Ca 2 (')&&raMin>=19*60) checks.push({lv:'vang',msg:'Về giữa ca 3 ('+fmtTime(ra)+'): app tính 1 ca, kế toán đôi khi tính 2 ca'});
+            if(shiftBase.startsWith('Ca 2 (')&&raMin>=19*60) checks.push({lv:'vang',msg:'Về giữa ca 3 ('+fmtTime(ra)+'): app tính 1 ca, kế toán đôi khi tính 2 ca'});
           }
           if(lateFromStart>=30) checks.push({lv:'vang',msg:'Trễ '+lateFromStart+' phút: xem có được miễn trừ lương không'});
           if(!isBep&&otEarnings>0&&wageMin>0&&otEarnings/wageMin>=120) checks.push({lv:'vang',msg:'Tăng ca '+Math.round(otEarnings/wageMin)+' phút'});
