@@ -572,7 +572,6 @@ setupZone('drop-hv','file-hv','hung_vuong');
 setupZone('drop-nt','file-nt','nui_thanh');
 setupNotesZone();
 setupKitchenZone();
-initLocal();
 
 // ═══ PROCESS FILES ════════════════════════════════════
 function processFiles(files, branch) {
@@ -1911,3 +1910,6 @@ async function exportAllInOne() {
   a.href=url; a.download=`BangLuong_TatCa_${tag}.xlsx`; a.click();
   setTimeout(()=>URL.revokeObjectURL(url),10000);
 }
+
+// Chạy cuối file: khôi phục dữ liệu đã lưu sẽ tính lương ngay, nên mọi hằng số phải được khai báo xong
+initLocal();
