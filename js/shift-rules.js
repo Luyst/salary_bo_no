@@ -13,21 +13,22 @@ function isSplitShift(vaoMin, raMin){
   return vaoMin>=SPLIT_IN_FROM&&vaoMin<=SPLIT_IN_TO&&raMin>=SPLIT_OUT_FROM&&raMin<SPLIT_OUT_BEFORE;
 }
 
-// Núi Thành, bán hàng, ca buổi chiều (ca 2 và ca gãy): làm đủ 5 tiếng là trọn 1 ca,
-// không trừ trễ / về sớm / phạt 3k; dưới 5 tiếng thì trừ và phạt theo khung ca như thường.
-// Khung ca trọn lấy đúng giờ vào–ra để công thức Excel cũng ra 0. Ca tối không áp dụng.
+// Núi Thành, bán hàng, chuẩn là đủ 5 tiếng làm chứ không theo giờ vào:
+// - Ca gãy: khung ca tính từ giờ vào, thiếu bao nhiêu phút trừ bấy nhiêu (không có giờ vào cố định nên không phạt 3k).
+// - Ca 2: đủ 5 tiếng thì trọn ca; dưới 5 tiếng thì trừ và phạt theo khung 13h–18h như thường.
+// - Ca tối, ca sáng, ca 2+3: giữ nguyên.
 function nuiThanhAfternoonShift(shift, vaoMin, raMin, {sessions=[],otDay=false}={}){
   if(!shift) return shift;
-  if(!shift.name.includes('+')&&isSplitShift(vaoMin,raMin))
-    shift={ name:'Ca gãy (16h–21h)', start:16*60, end:21*60, grace:3 };
-  // Ngày được tính tăng ca cần khung ca gốc để đếm phút thêm giờ
-  if(otDay||!/^Ca (2 \(|gãy)/.test(shift.name)) return shift;
-  if(vaoMin<=shift.start&&raMin>=shift.end) return shift;
+  const split=!shift.name.includes('+')&&(shift.name.startsWith('Ca gãy')||isSplitShift(vaoMin,raMin));
+  // Ngày được tính tăng ca cần khung ca cố định để đếm phút thêm giờ
+  if(otDay) return split?{ name:'Ca gãy (16h–21h)', start:16*60, end:21*60, grace:3 }:shift;
   const worked=sessions.length>=2
     ? sessions.reduce((t,s)=>t+Math.max(0,minOf(s.ra)-minOf(s.vao)),0)
     : raMin-vaoMin;
-  if(Math.round(worked)<FULL_WORK) return shift;
-  return { name:'Ca chiều Núi Thành (đủ 5 tiếng)', start:vaoMin, end:raMin, grace:shift.grace, paidMins:FULL_WORK, baseName:shift.name };
+  const end=vaoMin+FULL_WORK+(raMin-vaoMin-worked);
+  if(split) return { name:'Ca gãy (đủ 5 tiếng)', start:vaoMin, end, grace:3 };
+  if(!shift.name.startsWith('Ca 2 (')||(vaoMin<=shift.start&&raMin>=shift.end)||Math.round(worked)<FULL_WORK) return shift;
+  return { name:'Ca 2 (đủ 5 tiếng)', start:vaoMin, end, grace:3 };
 }
 
 const api={nuiThanhAfternoonShift};

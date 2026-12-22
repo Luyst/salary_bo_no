@@ -10,25 +10,33 @@ const GAY={name:'Ca gãy (16h–21h)',start:16*60,end:21*60,grace:3};
 const CA3={name:'Ca 3 (17h–22h)',start:17*60,end:22*60,grace:3};
 const CA23={name:'Ca 2+3 (13h–22h)',start:13*60,end:22*60,grace:3};
 const apply=(shift,vao,ra,opts)=>nuiThanhAfternoonShift(shift,hm(vao),hm(ra),opts);
-const isFull=(s,vao,ra)=>{ assert.equal(s.start,hm(vao)); assert.equal(s.end,hm(ra)); assert.equal(s.paidMins,300); };
+// Khung ca linh hoạt: bắt đầu từ giờ vào, dài đúng 5 tiếng
+const isFlex=(s,vao)=>{ assert.equal(s.start,hm(vao)); assert.equal(s.end,hm(vao)+300); };
 
-test('ca 2 vào trễ nhưng làm đủ 5 tiếng: khung ca bằng giờ làm thật, trả đủ 1 ca',()=>{
-  isFull(apply(CA2,'13:55','19:05'),'13:55','19:05');
+test('ca 2 vào trễ nhưng làm đủ 5 tiếng: khung ca tính từ giờ vào',()=>{
+  isFlex(apply(CA2,'13:55','19:05'),'13:55');
 });
 test('đúng 5 tiếng thì được tính, thiếu 1 phút thì theo luật thường',()=>{
-  isFull(apply(CA2,'13:30','18:30'),'13:30','18:30');
+  isFlex(apply(CA2,'13:30','18:30'),'13:30');
   assert.deepEqual(apply(CA2,'13:30','18:29'),CA2);
 });
-test('ca gãy đủ 5 tiếng thì trọn ca',()=>{
-  isFull(apply(GAY,'16:23','21:23'),'16:23','21:23');
+test('ca gãy vào giờ nào tính từ giờ đó, đủ 5 tiếng là trọn ca',()=>{
+  isFlex(apply(GAY,'15:44','21:02'),'15:44');
+  isFlex(apply(GAY,'16:23','21:23'),'16:23');
 });
-test('ca gãy dưới 5 tiếng: trừ và phạt theo khung 16h–21h',()=>{
-  assert.deepEqual(apply(GAY,'16:23','21:16'),GAY);
+test('ca gãy dưới 5 tiếng: chỉ thiếu đúng số phút chưa làm',()=>{
+  const s=apply(GAY,'16:23','21:16');
+  isFlex(s,'16:23');
+  assert.equal(s.end-hm('21:16'),7);
 });
 test('vào 14h30–16h45, ra trước 21h55 là ca gãy chứ không phải ca 3',()=>{
-  assert.deepEqual(apply(CA3,'15:20','21:20'),GAY);
-  assert.equal(apply(CA3,'16:33','21:35').baseName,GAY.name);
-  assert.deepEqual(apply(CA3,'16:40','21:10'),GAY);
+  isFlex(apply(CA3,'15:20','21:20'),'15:20');
+  isFlex(apply(CA3,'16:33','21:35'),'16:33');
+});
+test('ca gãy chấm nhiều lượt: khoảng nghỉ không tính là giờ làm',()=>{
+  const t=s=>({h:+s.split(':')[0],m:+s.split(':')[1],s:0});
+  const s=apply(GAY,'15:40','21:10',{sessions:[{vao:t('15:40'),ra:t('17:00')},{vao:t('18:00'),ra:t('21:10')}]});
+  assert.equal(s.end-hm('21:10'),30);
 });
 test('ra từ 21h55 là ca tối',()=>{
   assert.equal(apply(CA3,'16:10','21:55'),CA3);
