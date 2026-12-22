@@ -102,20 +102,12 @@
     .empty-note{text-align:center;padding:80px 20px;color:var(--text-muted)}
     .empty-note .ei{font-size:40px;margin-bottom:12px}
     .db-row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-bottom:12px}
-    .db-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
-    .db-chip{display:flex;align-items:center;gap:6px;background:rgba(217,119,6,.08);border:1px solid var(--caramel);border-radius:20px;padding:4px 10px 4px 12px;font-size:11px}
-    .db-chip .db-dt{font-weight:600;color:var(--caramel)}
-    .db-chip .db-amt{color:var(--green);font-weight:600}
-    .db-chip .db-nt{color:var(--text-muted)}
-    .db-chip .db-del{background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:14px;line-height:1;padding:0 0 0 2px;transition:color .2s}
-    .db-chip .db-del:hover{color:var(--red)}
     .db-empty{font-size:12px;color:var(--text-muted)}
     .workspace-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
     .save-status{font-size:11px;color:var(--text-muted)}
     .save-status.saved{color:var(--green)}.save-status.error{color:var(--red)}
     .danger-btn{padding:8px 16px;border:1px solid var(--red);background:transparent;color:var(--red);border-radius:6px;font-family:'Inter',sans-serif;font-size:11px;font-weight:600;cursor:pointer;transition:all .2s;margin-left:auto}
     .danger-btn:hover{background:var(--red);color:#fff}
-    .chk-label{display:flex;align-items:center;gap:6px;font-size:12px;padding:7px 0;cursor:pointer;color:var(--text)}
     @media(max-width:900px){.branch-grid,.sum-grid{grid-template-columns:1fr 1fr}.final-box{flex-direction:column;text-align:center}}
   </style>
 </head>
@@ -168,23 +160,9 @@
   <!-- SETTINGS -->
   <div class="panel">
     <div class="settings-row">
-      <div class="field"><label>Lương THÁNG mặc định</label><div style="position:relative"><input type="text" id="default-wage" class="inp inp-sm" value="3300000" title="Nhập số hoặc công thức, vd 3300000+300000"><span style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:10px;color:var(--text-muted)">₫</span></div></div>
-      <div class="rule-note">📌 <strong>Lương, tiền ăn, giờ bếp, BHXH, ứng, thưởng/phạt lấy từ file ghi chú</strong> (ô lương bên dưới chỉ dùng khi ghi chú không có) · <strong>Bếp</strong>: lương tháng ÷ 30 × (ngày làm + 1), giờ cố định cả ngày, OT giờ đầu x1 rồi x2, tiền ăn 750k ÷ 30 × ngày (về trước 13h30 không tính), đủ tháng +200k · <strong>Bán hàng</strong>: lương tháng ÷ 30 × số ca, OT chỉ ngày ghi chú cho phép, ≥20 ca +200k · Trễ phút nào trừ phút đó · Trễ quá 3 phút không xin phép +3k/phút (tối đa 60')</div>
+      <div class="rule-note">📌 <strong>Lương, tiền ăn, giờ bếp, BHXH, ứng, thưởng/phạt lấy từ file ghi chú</strong> · <strong>Bếp</strong>: lương tháng ÷ 30 × (ngày làm + 1), giờ cố định cả ngày, OT giờ đầu x1 rồi x2, tiền ăn 750k ÷ 30 × ngày (về trước 13h30 không tính), đủ tháng +200k · <strong>Bán hàng</strong>: lương tháng ÷ 30 × số ca, OT chỉ ngày ghi chú cho phép, ≥20 ca +200k · Trễ phút nào trừ phút đó · Trễ quá 3 phút không xin phép +3k/phút (tối đa 60')</div>
       <button class="calc-btn" id="calc-btn" onclick="calculate()" disabled>⚡ Tính Lương</button>
     </div>
-  </div>
-
-  <!-- DATE BONUS PANEL -->
-  <div class="panel">
-    <div class="panel-title">🎁 Thưởng Theo Ngày <span style="font-size:10px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--text-muted)">— tự động cộng thưởng cho ai đi làm ngày đó</span></div>
-    <div class="db-row">
-      <div class="field"><label>Ngày thưởng</label><input type="text" id="db-date" class="inp" style="width:120px" placeholder="DD/MM/YYYY"></div>
-      <div class="field"><label>Số tiền (₫)</label><input type="number" id="db-amount" class="inp" style="width:110px" placeholder="50000"></div>
-      <div class="field" style="flex:1;min-width:160px"><label>Mục đích / ghi chú</label><input type="text" id="db-note" class="inp" placeholder="VD: Thưởng ngày 8/3, Lễ 30/4..."></div>
-      <div class="field"><label>Luật ngày lễ</label><label class="chk-label" title="Tick: ngày này áp dụng luật OT ngày lễ (đến sớm/về muộn tính OT, về sớm không phạt). Bỏ tick: chỉ cộng tiền thưởng, cách tính công giữ nguyên."><input type="checkbox" id="db-holiday" checked> Tính OT lễ</label></div>
-      <button class="calc-btn" style="padding:8px 18px;font-size:11px" onclick="addDateBonus()">+ Thêm</button>
-    </div>
-    <div id="db-list" class="db-empty">Chưa có khoản thưởng nào theo ngày</div>
   </div>
 
   <!-- EMPLOYEE NOTES PANEL -->
@@ -217,6 +195,7 @@
 
   <!-- RESULTS -->
   <div id="results">
+    <div class="panel" id="wage-missing" style="display:none;border-color:var(--red);font-size:12px;line-height:1.7"></div>
     <!-- OVERVIEW TABLE -->
     <div class="panel" id="overview-panel" style="display:none">
       <div class="panel-title">📊 Tổng Hợp Tất Cả Nhân Viên</div>
@@ -239,7 +218,7 @@
       <select id="emp-selector" class="sel-emp" onchange="changeEmployee()"></select>
       <div class="field" style="flex-direction:row;align-items:center;gap:8px">
         <label style="font-size:10px;color:var(--text-muted);white-space:nowrap">Lương tháng:</label>
-        <div style="position:relative">
+        <div id="detail-wage-box" style="position:relative">
           <input type="text" id="detail-wage" class="inp" style="width:105px;padding-right:22px;font-size:12px" placeholder="22000" onchange="setWageFromDetail(this.value)">
           <span style="position:absolute;right:7px;top:50%;transform:translateY(-50%);font-size:10px;color:var(--text-muted)">₫</span>
         </div>

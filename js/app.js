@@ -52,7 +52,7 @@ let allEmployeesData = [];
 let notificationState = {}, bonusState = {}, roleState = {}, wageState = {}, clockOutOverride = {}, clockInOverride = {};
 // wageState lưu LƯƠNG THÁNG của từng người; lương/giờ = lương tháng/30/10 (bếp) hoặc /30/5 (bán hàng)
 let wageExpr = {}; // biểu thức người dùng gõ, vd "3500000+300000"
-const DEFAULT_MONTH_WAGE = 3300000;
+const DEFAULT_MONTH_WAGE = 3300000;   // mức tạm tính cho người chưa có lương trong ghi chú (app báo đỏ)
 // Bán hàng fulltime (vd "7000+750 bán hàng fulltime") tính lương giờ ÷10 như bếp
 function hoursPerDay(role, fulltime){ return (role==='lam_banh'||fulltime)?10:5; }
 function monthToHourly(month, role, fulltime){ return (month||0)/30/hoursPerDay(role, fulltime); }
@@ -70,7 +70,6 @@ let kitchenLate = {}, kitchenLateUnresolved = []; // tên NV → {ngày: phút}
 let noteDuplicates = []; // NV bị gắn ≥2 khối ghi chú
 let payPeriod = null;
 const KITCHEN_DEFAULT = { dong_da:[7*60,17*60], hung_vuong:[8*60,18*60], nui_thanh:[8*60,18*60] };
-let dateBonus = []; // [{date, amount, note, holiday}]
 let currentEmpIndex = 0;
 
 // ═══ LOCAL WORKSPACE (localStorage) ════════════════════
@@ -97,7 +96,6 @@ function captureSnapshot() {
   return {
     version: 2,
     branchRaw,
-    dateBonus,
     notificationState,
     bonusState,
     roleState,
@@ -115,13 +113,11 @@ function captureSnapshot() {
     kitchenLateRaw,
     kitchenLateFileName,
     kitchenLateMap,
-    defaultWage: document.getElementById('default-wage').value,
     wageIsMonthly: true,
   };
 }
 function restoreSnapshot(snapshot={}) {
   branchRaw=snapshot.branchRaw||{ dong_da:[], hung_vuong:[], nui_thanh:[] };
-  dateBonus=snapshot.dateBonus||[];
   notificationState=snapshot.notificationState||{};
   bonusState=snapshot.bonusState||{};
   roleState=snapshot.roleState||{};
@@ -134,12 +130,10 @@ function restoreSnapshot(snapshot={}) {
   }
   clockOutOverride=snapshot.clockOutOverride||{};
   clockInOverride=snapshot.clockInOverride||{};
-  document.getElementById('default-wage').value=snapshot.wageIsMonthly?(snapshot.defaultWage||DEFAULT_MONTH_WAGE):DEFAULT_MONTH_WAGE;
   notesText=snapshot.notesText||''; notesFileName=snapshot.notesFileName||'';
   aliasMap=snapshot.aliasMap||{}; punchSwap=snapshot.punchSwap||{}; noteBlockMap=snapshot.noteBlockMap||{}; noteNameMap=snapshot.noteNameMap||{};
   kitchenLateRaw=snapshot.kitchenLateRaw||null; kitchenLateFileName=snapshot.kitchenLateFileName||''; kitchenLateMap=snapshot.kitchenLateMap||{};
   noteRawLines=parseNotesText(notesText);
-  renderDateBonusList();
   updateAllZoneStatuses();
   const all=[...branchRaw.dong_da,...branchRaw.hung_vuong,...branchRaw.nui_thanh];
   if (all.length) rebuildAndCalculate(snapshot.currentEmpIndex||0);
@@ -164,27 +158,23 @@ function initLocal() {
   document.addEventListener('keydown',event=>{
     if ((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s') { event.preventDefault(); markDirty(); }
   });
-  document.getElementById('default-wage').addEventListener('change',()=>{ calculate(); markDirty(); });
 }
 function resetWorkspace() {
   if (!confirm('Xóa toàn bộ dữ liệu phiên làm việc này (file đã tải, thưởng, lương/giờ, giờ nhập tay...) để bắt đầu mới?')) return;
   localStorage.removeItem(STORAGE_KEY);
   branchRaw={ dong_da:[], hung_vuong:[], nui_thanh:[] };
   allEmployeesData=[];
-  dateBonus=[];
   notificationState={}; bonusState={}; roleState={}; wageState={}; wageExpr={}; clockOutOverride={}; clockInOverride={};
   notesText=''; notesFileName=''; noteRawLines=[];
   aliasMap={}; punchSwap={}; noteBlockMap={}; noteNameMap={}; kitchenLateRaw=null; kitchenLateFileName=''; kitchenLateMap={};
   matchNotesToEmployees(); renderNotesReport();
   currentEmpIndex=0;
-  document.getElementById('default-wage').value=DEFAULT_MONTH_WAGE;
   document.getElementById('emp-selector').innerHTML='';
   document.getElementById('calc-btn').disabled=true;
   document.getElementById('results').style.display='none';
   document.getElementById('overview-panel').style.display='none';
   document.getElementById('empty-note').style.display='block';
   Object.values(BR_KEY).forEach(k=>{ document.getElementById('file-'+k).value=''; });
-  renderDateBonusList();
   updateAllZoneStatuses();
   setSaveStatus('Đã xóa — bắt đầu phiên mới');
 }
@@ -200,55 +190,6 @@ function updateZoneStatus(branch, failedNames=[]) {
   statusEl.textContent=text;
 }
 function updateAllZoneStatuses(){ Object.keys(BR_KEY).forEach(b=>updateZoneStatus(b)); }
-
-// ─ Date Bonus ─
-function normalizeDateStr(raw) {
-  // Chấp nhận: 8/3/2025 | 08/03/2025 | 8/3/25 → DD/MM/YYYY
-  const s = raw.trim().replace(/[-\.]/g, '/');
-  const p = s.split('/');
-  if (p.length !== 3) return null;
-  let [d, m, y] = p.map(Number);
-  if (isNaN(d)||isNaN(m)||isNaN(y)) return null;
-  if (y < 100) y += 2000; // 25 → 2025
-  if (d<1||d>31||m<1||m>12) return null;
-  return String(d).padStart(2,'0')+'/'+String(m).padStart(2,'0')+'/'+y;
-}
-function addDateBonus() {
-  const rawDt = (document.getElementById('db-date').value||'').trim();
-  const amt = parseFloat(document.getElementById('db-amount').value)||0;
-  const nt  = (document.getElementById('db-note').value||'').trim();
-  const holiday = document.getElementById('db-holiday').checked;
-  if (!rawDt || !amt) { alert('Nhập ngày và số tiền'); return; }
-  const dt = normalizeDateStr(rawDt);
-  if (!dt) { alert('Ngày không hợp lệ. Nhập dạng DD/MM/YYYY\nVí dụ: 8/3/2025 hoặc 08/03/2025'); return; }
-  // Cập nhật input hiển thị ngày đã chuẩn hóa
-  document.getElementById('db-date').value = dt;
-  dateBonus.push({date:dt, amount:amt, note:nt, holiday});
-  document.getElementById('db-amount').value='';
-  document.getElementById('db-note').value='';
-  renderDateBonusList();
-  if (allEmployeesData.length) calculate();
-  markDirty();
-}
-function removeDateBonus(i) {
-  dateBonus.splice(i,1);
-  renderDateBonusList();
-  if (allEmployeesData.length) calculate();
-  markDirty();
-}
-function renderDateBonusList() {
-  const el=document.getElementById('db-list');
-  if (!dateBonus.length) { el.className='db-empty'; el.textContent='Chưa có khoản thưởng nào theo ngày'; return; }
-  el.className='db-chips';
-  el.innerHTML=dateBonus.map((db,i)=>`
-    <div class="db-chip">
-      <span class="db-dt">${db.date}</span>
-      <span class="db-amt">+${fmtMoney(db.amount)}</span>
-      ${db.holiday?'<span title="Áp dụng luật OT ngày lễ">🏮 Lễ</span>':''}
-      <span class="db-nt">${escHtml(db.note||'—')}</span>
-      <button class="db-del" onclick="removeDateBonus(${i})">&#215;</button>
-    </div>`).join('');
-}
 
 function setCurrentRole() {
   const emp = allEmployeesData[currentEmpIndex];
@@ -467,12 +408,15 @@ function renderNotesReport(){
   if(payPeriod) rules.push(`Kỳ lương ${NoteRules.dateStrOfMs(payPeriod.start)} → ${NoteRules.dateStrOfMs(payPeriod.end)} (${payPeriod.days} ngày)`);
   if(g.salesOtDates.length) rules.push(`Bán hàng tính thêm giờ: ${g.salesOtDates.map(d=>d.slice(0,5)).join(', ')}`);
   if(g.holidayDates.length) rules.push(`Thưởng lễ ${g.holidayDates.map(d=>d.slice(0,5)).join(', ')}: ${g.holidayTiers.map(t=>`${t.min}${t.max==null||t.max===Infinity?'+':'–'+t.max} ca +${t.amount/1000}k`).join(', ')}${g.holidayKitchen?`, bếp +${g.holidayKitchen/1000}k`:''}`);
+  const holidayMissing=!g.holidayDates.length?'Ghi chú không có thưởng lễ trong kỳ này (nếu có lễ, thêm dòng “thưởng lễ 19-20/11” và các mức vào file)'
+    :[!g.holidayTiers.length?'bán hàng':'',!g.holidayKitchen?'bếp':''].filter(Boolean).map(x=>'chưa có mức thưởng lễ cho '+x).join(', ');
   if(g.lateList.length) rules.push(`Danh sách xin trễ: ${g.lateList.length} lượt`);
   el.className='';
   el.innerHTML=`
     <div style="font-size:12px;line-height:1.7">
       <div style="font-weight:600;margin-bottom:4px">Kết quả gắn ghi chú (${noteBlocks.length} khối)</div>
       ${rules.map(x=>`<div style="color:var(--text-muted)">📌 ${escHtml(x)}</div>`).join('')}
+      ${holidayMissing?`<div style="color:var(--caramel)">⚠️ ${escHtml(holidayMissing[0].toUpperCase()+holidayMissing.slice(1))}</div>`:''}
       <div style="color:var(--green)">✅ Đã gắn: ${r.matched.length}</div>
       ${li(r.matched,m=>`<div style="padding-left:12px;color:var(--text-muted)">• ${escHtml(m.noteName)} → <strong style="color:var(--text)">${escHtml(m.empName)}</strong> (${m.lines} dòng)${m.partial?' <span style="color:var(--caramel)">⚠ khớp một phần</span>':''}${m.manual?' <span style="color:var(--text-dim)">(chọn tay)</span>':''}</div>`)}
       ${dupBlocks.length?`<div style="color:var(--red);margin-top:4px">⚠️ Nhiều khối cùng gắn vào một người — chọn lại người đúng:</div>`+
@@ -861,7 +805,6 @@ const MEAL_CUTOFF=13*60+30;   // về trước 13h30 thì ngày đó không có 
 
 function calculate() {
   if (!allEmployeesData.length) return;
-  const defaultMonth  = evalWage(document.getElementById('default-wage').value)||DEFAULT_MONTH_WAGE;
   const holidaySet = new Set(globalRules.holidayDates||[]);
 
   allEmployeesData.forEach(emp => {
@@ -876,8 +819,11 @@ function calculate() {
     const role=roleOf(emp.empName);
     const isBep=role==='lam_banh';
     const fulltime=!isBep&&!!prof.fulltime;
-    const hourlyRate=(wageState[emp.empName]==null&&prof.hourlyRate)?prof.hourlyRate:0;   // vd "40k/giờ"
-    const monthWage= wageState[emp.empName]??prof.monthWage??defaultMonth;
+    // Lương luôn theo ghi chú; số nhập tay chỉ dùng khi ghi chú không có lương của người này
+    const hourlyRate=prof.hourlyRate||0;                  // vd "40k/giờ"
+    const manualWage=wageState[emp.empName]||0;
+    const wageSource=(hourlyRate||prof.monthWage)?'note':manualWage?'manual':'missing';
+    const monthWage=prof.monthWage||manualWage||DEFAULT_MONTH_WAGE;
     const wageHour = hourlyRate||monthToHourly(monthWage, role, fulltime);
     const wageMin  = wageHour/60;
     const otDateSet=new Set([...(isBep?[]:globalRules.salesOtDates||[]),...(prof.otDates||[])]);
@@ -891,8 +837,6 @@ function calculate() {
 
     emp.rows.forEach(row => {
       const {dateStr,thu,kyHieu,branch}=row;
-      // Chỉ mục có tick "Ngày lễ" mới đổi luật OT; thưởng thường chỉ cộng tiền
-      const isHoliday = dateBonus.some(db => db.date === dateStr && db.holiday);
       const isOtDay = !isBep && otDateSet.has(dateStr);     // ngày ghi chú cho tính thêm giờ
       let {vao,ra}=row;
       // Chỉ có 1 lần chấm: bếp chấm sau 12h thì đó là giờ RA (quên chấm vào).
@@ -923,7 +867,7 @@ function calculate() {
       // Dữ liệu ca chuẩn để dựng công thức Excel trong sheet báo cáo
       let shiftStart=null,shiftEnd=null,shiftGrace=3,otMode='none';
       let statusBadge='',statusLabel='',shiftName='',ghuchu='';
-      let dateBonusAmt=0,dateBonusNote='',bonusAmt=0;
+      let bonusAmt=0;
       const lateFileMins=(vao||ra)?(lateFileOf[dateStr]||0):0;
       const dayMs=NoteRules.dayMsOf(dateStr,payPeriod);
       const isTrial=!!(prof.trial&&dayMs>=prof.trial.from&&dayMs<=prof.trial.to);
@@ -948,20 +892,16 @@ function calculate() {
         workDays++;
         workedMins=Math.max(0,Math.round(raMin-vaoMin));
         if(raMin<MEAL_CUTOFF) noMealDays++;
-        // Date-based auto bonus (applies because employee worked this day)
-        dateBonusAmt = dateBonus.filter(db=>db.date===dateStr).reduce((s,db)=>s+db.amount,0);
-        dateBonusNote = dateBonus.filter(db=>db.date===dateStr).map(db=>db.note).filter(Boolean).join(', ');
-        // bonusAmt sẽ tính sau khi biết shiftCount (thưởng × số ca)
 
         let shift=isBep?kitchenShift(prof,br):detectShift(vaoMin,raMin,br,role,row.sessions||[]);
         // Ngày thường: bán hàng ca 1 về từ 15h → tính 2 ca rồi trừ về sớm (như kế toán).
         // Ngày được tính tăng ca / ngày lễ thì giữ 1 ca + tăng ca, để không đẩy bậc thưởng lễ.
-        if(shift&&!isBep&&!hourlyRate&&!isHoliday&&!isOtDay&&shift.name.startsWith('Ca 1 (')&&raMin>=15*60)
+        if(shift&&!isBep&&!hourlyRate&&!isOtDay&&shift.name.startsWith('Ca 1 (')&&raMin>=15*60)
           shift={ name:'Ca 1+2 (8h–18h)', start:8*60, end:18*60, grace:3 };
         if(shift){
           shiftName=shift.name; shiftCount=isBep?1:countShifts(shiftName);
           shiftStart=shift.start; shiftEnd=shift.end; shiftGrace=shift.grace??3;
-          otMode = isBep ? (isHoliday?'bep_le':(prof.otX2===false?'bep1':'bep')) : ((isHoliday||isOtDay)?'bh_le':'none');
+          otMode = isBep ? (prof.otX2===false?'bep1':'bep') : (isOtDay?'bh_le':'none');
           if(isBep) expectedSalaryWage=monthWage/30;          // bếp: lương ngày = lương tháng ÷ 30
           // Ca 2+3 (13h-22h) = 9h nhưng tính 2 ca × 5h = 10h
           else expectedSalaryWage=(shift.paidMins||0)>0 ? shift.paidMins/60*wageHour : shiftName.includes('2+3')?shiftCount*5*wageHour:((shift.end-shift.start)/60-(shift.lunchBreak||0)/60)*wageHour;
@@ -982,15 +922,6 @@ function calculate() {
 
           diffFromEnd=Math.round(raMin-shift.end);
           if(isBep){
-            // Bếp ngày lễ đến sớm: tính OT 1x cho phần giờ trước ca
-            if(isHoliday&&vaoMin<shift.start){
-              const earlyArrMins=Math.round(shift.start-vaoMin);
-              if(earlyArrMins>0){
-                otDays++;if(!statusBadge){statusBadge='ot';statusLabel='OT (đến sớm)';}else{if(!statusLabel.includes('OT'))statusLabel+=' + OT (đến sớm)';}
-                const earlyOT=earlyArrMins*wageMin;
-                otEarnings+=earlyOT; totalOTEarnings+=earlyOT;
-              }
-            }
             // Bếp: phân tầng OT khi về muộn (1x giờ đầu, 2x từ giờ thứ 2 — trừ khi ghi chú chỉ có "x1")
             if(diffFromEnd>0){
               otDays++;if(!statusBadge){statusBadge='ot';statusLabel='OT';}else{if(!statusLabel.includes('OT'))statusLabel+=' + OT';}
@@ -1002,8 +933,8 @@ function calculate() {
               earlyDays++;if(!statusBadge){statusBadge='early';statusLabel='Về sớm';}else statusLabel+=' + Về sớm';
             }
             earlyDeductMoney=diffFromEnd<0?-diffFromEnd*wageMin:0;
-          } else if(isHoliday||isOtDay){
-            // Bán hàng ngày lễ / ngày được tính thêm giờ: đến sớm + về muộn đều tính OT
+          } else if(isOtDay){
+            // Bán hàng ngày được tính thêm giờ: đến sớm + về muộn đều tính OT
             // 1) Về muộn: raMin > shift.end
             if(diffFromEnd>0){
               otDays++;if(!statusBadge){statusBadge='ot';statusLabel='OT (về muộn)';}else statusLabel+=' + OT (về muộn)';
@@ -1035,7 +966,7 @@ function calculate() {
         if(isBep){
           baseWage=expectedSalaryWage-lateDeductMoney-(earlyDeductMoney||0);
         } else {
-          const isBanHangNormal=(shift&&!isHoliday&&!isOtDay);
+          const isBanHangNormal=(shift&&!isOtDay);
           const effectiveVaoMin=shift&&vaoMin<shift.start ? shift.start : vaoMin;
           const payVaoMin=isBanHangNormal ? Math.max(effectiveVaoMin,shift.start) : effectiveVaoMin;
           const payRaMin=isBanHangNormal ? Math.min(raMin,shift.end) : raMin;
@@ -1056,7 +987,7 @@ function calculate() {
         if(shiftName) statusLabel+=' · '+shiftName;
         totalShifts+=shiftCount;
         if(holidaySet.has(dateStr)){ holidayShifts+=shiftCount; holidayDaysWorked++; }
-        bonusAmt = manualBonus + dateBonusAmt * (shiftCount || 1);
+        bonusAmt = manualBonus;
         totalBonusExtra+=bonusAmt;
         const manualNotes=[];
         if(overrideVao&&punchVao==null) manualNotes.push('📝 Giờ vào nhập tay');
@@ -1064,7 +995,6 @@ function calculate() {
         if(isOtDay) manualNotes.push('⏱ Ngày tính thêm giờ');
         if(lateMins>0&&autoExcused&&notificationState[notiKey]===undefined) manualNotes.push('✋ Xin trễ (theo ghi chú)');
         if(manualNotes.length) ghuchu=manualNotes.join(' · ');
-        if(dateBonusAmt>0) ghuchu=(ghuchu?ghuchu+' · ':'')+`🎁 ${dateBonusNote||'Thưởng ngày '+dateStr}${shiftCount>1?' ×'+shiftCount+' ca':''}`;
       }
       if(lateFileMins>0&&!isTrial){
         totalLateFileDeduct+=lateFileDeduct; totalLateFileMins+=lateFileMins;
@@ -1078,8 +1008,8 @@ function calculate() {
         else {
           if(doSwap&&punchSwap[swapKey]===undefined) checks.push({lv:'vang',msg:'App tự hiểu lần chấm duy nhất là giờ '+(punchRa?'ra':'vào')});
           if(!isBep&&!hourlyRate&&shiftName){
-            if(shiftName.startsWith('Ca 1+2')&&raMin<17*60+30&&!isHoliday&&!isOtDay) checks.push({lv:'vang',msg:'Về giữa ca 2 ('+fmtTime(ra)+'): app tính 2 ca rồi trừ về sớm'});
-            if(!isHoliday&&!isOtDay&&shiftStart!=null&&shiftStart-vaoMin>=60) checks.push({lv:'vang',msg:'Đến sớm '+Math.round(shiftStart-vaoMin)+' phút trước ca (ngày thường app không tính tăng ca)'});
+            if(shiftName.startsWith('Ca 1+2')&&raMin<17*60+30&&!isOtDay) checks.push({lv:'vang',msg:'Về giữa ca 2 ('+fmtTime(ra)+'): app tính 2 ca rồi trừ về sớm'});
+            if(!isOtDay&&shiftStart!=null&&shiftStart-vaoMin>=60) checks.push({lv:'vang',msg:'Đến sớm '+Math.round(shiftStart-vaoMin)+' phút trước ca (ngày thường app không tính tăng ca)'});
             if(shiftName.startsWith('Ca 2 (')&&raMin>=19*60) checks.push({lv:'vang',msg:'Về giữa ca 3 ('+fmtTime(ra)+'): app tính 1 ca, kế toán đôi khi tính 2 ca'});
           }
           if(lateFromStart>=30) checks.push({lv:'vang',msg:'Trễ '+lateFromStart+' phút: xem có được miễn trừ lương không'});
@@ -1092,7 +1022,8 @@ function calculate() {
     const totalEarlyDeduct=emp.processedRows.reduce((t,r)=>t+getEarlyDeduct(r),0);
     // ── Điểm tin cậy của nhân viên (100 = app chắc chắn, kế toán khỏi xem) ──
     const empChecks=[];
-    if(!empProfiles[emp.empName]) empChecks.push({lv:'do',msg:noteMatchReport.ambiguous.some(a=>a.cands.includes(emp.empName))?'Có ghi chú trùng tên, cần chọn đúng người (lương đang mặc định)':'Chưa có ghi chú (lương đang mặc định)'});
+    if(wageSource==='missing'&&empProfiles[emp.empName]) empChecks.push({lv:'do',msg:'Ghi chú không có lương (đang tạm tính '+fmtMoney(DEFAULT_MONTH_WAGE)+')'});
+    if(!empProfiles[emp.empName]) empChecks.push({lv:'do',msg:noteMatchReport.ambiguous.some(a=>a.cands.includes(emp.empName))?'Có ghi chú trùng tên, cần chọn đúng người':'Chưa có ghi chú'});
     if(noteDuplicates.includes(emp.empName)) empChecks.push({lv:'do',msg:'Có 2 khối ghi chú'});
     Object.keys(noteDateMap).filter(d=>!usedNoteDates.has(d)).forEach(d=>empChecks.push({lv:'do',msg:'Ghi chú nhắc ngày '+d.slice(0,5)+' (không có dòng chấm công): '+noteDateMap[d].join(' · ')}));
     (prof.unparsed||[]).filter(l=>!NoteRules.datesIn(l).length).forEach(l=>empChecks.push({lv:'do',msg:'Ghi chú chưa tự tính: '+l}));
@@ -1142,7 +1073,7 @@ function calculate() {
     const grossWage=trialPay+baseSalary+totalOTEarnings+totalBonusExtra+holidayBonus+noteBonus+autoBonus200k+meals
       -totalLateDeduct-totalEarlyDeduct-totalLateFileDeduct-totalPenalty3k-bhxh+noteDeduct+advances;
     emp.stats={workDays,lateDays,earlyDays,otDays,totalShifts,totalPenalty3k,totalBonusExtra,totalOTEarnings,totalLateDeduct,totalEarlyDeduct,
-      totalExpectedSalary,autoBonus200k,grossWage,role,wageHour,monthWage,fulltime,hourlyRate,paidDays,baseSalary,periodDays,
+      totalExpectedSalary,autoBonus200k,grossWage,role,wageHour,monthWage,wageSource,fulltime,hourlyRate,paidDays,baseSalary,periodDays,
       meals,mealDays,noMealDays,allowance:hasMeal?prof.allowance:0,holidayBonus,holidayShifts,noteItems,noteBonus,noteDeduct,advances,bhxh,
       totalLateFileDeduct,totalLateFileMins,missingOutDays,trialDays,trialPay,confidence,nRed,nYellow,empChecks};
   });
@@ -1171,7 +1102,7 @@ function renderOverview() {
       <td class="c-bold">${escHtml(emp.empName)}</td>
       <td style="font-size:11px">${roleLabel}</td>
       <td style="font-size:11px;color:var(--text-muted)">${emp.branchLabel||'—'}</td>
-      <td><input type="text" inputmode="text" class="wage-emp-inp" title="Lương THÁNG — nhập số hoặc công thức, vd 3300000+300000" value="${escHtml(wv)}" onchange="setWage('${escAttr(emp.empName)}',this.value)" onclick="event.stopPropagation()"></td>
+      <td>${s.wageSource==='note'?(s.hourlyRate?fmtMoney(s.hourlyRate)+'/giờ':fmtMoney(s.monthWage)):`<input type="text" inputmode="text" class="wage-emp-inp" style="${s.wageSource==='missing'?'border-color:var(--red);color:var(--red)':''}" title="Ghi chú chưa có lương của người này — nhập lương THÁNG" value="${escHtml(wv)}" onchange="setWage('${escAttr(emp.empName)}',this.value)" onclick="event.stopPropagation()">`}</td>
       <td style="font-size:11px;color:var(--text-muted)" title="Lương tháng ÷ 30 ÷ ${hoursPerDay(s.role,s.fulltime)}">${fmtMoney(s.wageHour)}</td>
       <td>${s.workDays}</td>
       <td><strong>${s.totalShifts}</strong></td>
@@ -1185,6 +1116,15 @@ function renderOverview() {
       <td style="font-size:11px;color:var(--caramel)">${note}</td>
     </tr>`;
   }).join('');
+  renderWageMissing();
+}
+
+// Báo rõ ai chưa có lương trong ghi chú để không lọt số tạm tính vào bảng lương
+function renderWageMissing(){
+  const names=allEmployeesData.filter(e=>e.stats.wageSource==='missing').map(e=>e.empName);
+  const el=document.getElementById('wage-missing');
+  el.style.display=names.length?'block':'none';
+  el.innerHTML=names.length?`🔴 <strong>${names.length} người chưa có lương trong ghi chú</strong>, đang tạm tính ${fmtMoney(DEFAULT_MONTH_WAGE)}/tháng: ${names.map(escHtml).join(', ')}.<br>Bổ sung vào file ghi chú, chọn đúng tên ở mục Ghi Chú Nhân Viên, hoặc nhập lương ở ô viền đỏ bên dưới.`:'';
 }
 
 // Điểm tin cậy: xanh ≥ 90 (khỏi xem), vàng 70–89 (liếc các ngày vàng), đỏ < 70 (phải xem các ngày đỏ)
@@ -1220,9 +1160,11 @@ function renderDetail() {
   const bonusTotal=s.totalBonusExtra+s.autoBonus200k+s.holidayBonus+s.noteBonus;
   document.getElementById('role-select').value=s.role;
   const detailWageEl=document.getElementById('detail-wage');
+  document.getElementById('detail-wage-box').style.display=s.wageSource==='note'?'none':'';
   if(detailWageEl) detailWageEl.value=wageExpr[emp.empName]??(wageState[emp.empName]??s.monthWage);
   const detailRateEl=document.getElementById('detail-rate');
-  if(detailRateEl) detailRateEl.textContent=s.hourlyRate?`= ${fmtMoney(s.wageHour)}/giờ (theo giờ)`:`= ${fmtMoney(s.wageHour)}/giờ (÷30÷${hoursPerDay(s.role,s.fulltime)})`;
+  const wageText=s.wageSource==='note'&&!s.hourlyRate?fmtMoney(s.monthWage)+' ':'';
+  if(detailRateEl) detailRateEl.textContent=s.hourlyRate?`${fmtMoney(s.wageHour)}/giờ (theo giờ)`:`${wageText}= ${fmtMoney(s.wageHour)}/giờ (÷30÷${hoursPerDay(s.role,s.fulltime)})`;
   renderAliasSelect(emp);
 
   document.getElementById('sum-grid').innerHTML=`
@@ -1256,7 +1198,7 @@ function renderDetail() {
         ${extra.join('')}
       </div>
       ${unparsed.length?`<div class="final-sub" style="color:var(--caramel)">⚠️ Ghi chú chưa tự tính được, kiểm tra tay: ${unparsed.map(escHtml).join(' · ')}</div>`:''}
-      ${!prof?'<div class="final-sub" style="color:var(--caramel)">⚠️ Chưa gắn được ghi chú — lương đang lấy mặc định</div>':''}
+      ${!prof?'<div class="final-sub" style="color:var(--caramel)">⚠️ Chưa gắn được ghi chú — kiểm tra lại lương</div>':''}
       ${checkListHtml(emp)}
     </div>
     <div style="text-align:right"><div class="final-lbl">Thực nhận</div><div class="final-amount">${fmtMoney(s.grossWage)}</div></div>`;
@@ -1604,7 +1546,6 @@ function buildReportSheet(emp) {
     if(hasShift){
       if(r.otMode==='bep')          otFormula=`=MIN(${lateOut},60)+MAX(0,${lateOut}-60)*2`;
       else if(r.otMode==='bep1')    otFormula=`=${lateOut}`;
-      else if(r.otMode==='bep_le')  otFormula=`=MIN(${lateOut},60)+MAX(0,${lateOut}-60)*2+${earlyIn}`;
       else if(r.otMode==='bh_le')   otFormula=`=${lateOut}+${earlyIn}`;
     }
 
@@ -1712,8 +1653,8 @@ function buildStyledSummarySheet(built) {
       dedEarly+=getEarlyDeduct(r);
     });
     const conf=s.confidence===undefined?'':`${{xanh:'🟢',vang:'🟡',do:'🔴'}[confidenceLevel(s)]} Tin cậy ${s.confidence}`+(s.nRed+s.nYellow?` (${s.nRed} đỏ, ${s.nYellow} vàng)`:'');
-    const note=[conf,s.autoBonus200k>0?'🎉 Chuyên cần':'',!empProfiles[emp.empName]?'⚠️ Chưa có ghi chú':'',
-      s.missingOutDays?`⚠️ ${s.missingOutDays} ngày thiếu giờ`:''].filter(Boolean).join(' ');
+    const note=[conf,s.autoBonus200k>0?'🎉 Chuyên cần':'',s.wageSource==='missing'?`Chưa có lương trong ghi chú, tạm tính ${DEFAULT_MONTH_WAGE.toLocaleString('en-US')}`:'',
+      s.missingOutDays?`${s.missingOutDays} ngày thiếu giờ`:''].filter(Boolean).join(' · ');
     const info=metaOf[emp.empName];
     // Tham chiếu sang sheet cá nhân: 'Tên sheet'!Ô  /  SUM('Tên sheet'!X10:X40)
     const SH=info?`'${String(info.sheet).replace(/'/g,"''")}'!`:null;
