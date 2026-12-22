@@ -1371,6 +1371,12 @@ function wrapHeader(ws,r,cols){
   cols.forEach((n,c)=>Object.assign(ws[XLSX.utils.encode_cell({r,c})].s.alignment,{wrapText:true,vertical:'center'}));
   (ws['!rows']=ws['!rows']||[])[r]={hpt:2*LINE_PT};
 }
+// Ghi chú trong file xuất chỉ giữ điều các cột khác chưa có (thưởng gì, giờ nhập tay).
+// Xin trễ → "Báo trước", vô ca trễ → cột trừ riêng, thiếu giờ → "Ca / Trạng thái", tính thêm giờ → "OT"
+const NOTE_IN_OTHER_COLS=/^(Xin trễ|Vô ca trễ|Nhập giờ|Ngày tính thêm giờ)/;
+function reportNote(t){
+  return String(t||'').split(' · ').map(stripEmoji).filter(p=>p&&!NOTE_IN_OTHER_COLS.test(p)).join(' · ');
+}
 function stripEmoji(t){ return String(t||'').replace(/\p{Extended_Pictographic}\uFE0F?\s*/gu,'').trim(); }
 // Ô công thức (SheetJS lưu công thức KHÔNG có dấu '=' đầu — tự bỏ nếu có)
 function fmlCell(f,v,fmt,style={}){
@@ -1617,7 +1623,7 @@ function buildReportSheet(emp) {
       // Phút vô ca trễ lấy từ file phạt trễ của bếp, trừ gấp đôi lương giờ
       'Trừ vô ca trễ (phút)':xlCell(r.lateFileMins||0,{align:'center',color:r.lateFileMins?'#DC2626':undefined}),
       'Trừ vô ca trễ (₫)':!isBep?xlCell(0):fCell(`=-${C('Trừ vô ca trễ (phút)')}${rr}*2*${RP.wage}/60`,-Math.round(r.lateFileDeduct||0),{color:'#DC2626',fmt:NUM_CLR}),
-      'Ghi chú':xlCell(stripEmoji(r.ghuchu)),
+      'Ghi chú':xlCell(reportNote(r.ghuchu)),
     };
     COLS.forEach((n,ci)=>setCell(ws,R,ci,cells[n])); R++;
   });
@@ -1701,8 +1707,8 @@ function buildStyledSummarySheet(built) {
       dedLate+=r.lateDeductMoney||0;
       dedEarly+=getEarlyDeduct(r);
     });
-    const conf=s.confidence===undefined?'':`${{xanh:'🟢',vang:'🟡',do:'🔴'}[confidenceLevel(s)]} Tin cậy ${s.confidence}`+(s.nRed+s.nYellow?` (${s.nRed} đỏ, ${s.nYellow} vàng)`:'');
-    const note=[conf,s.autoBonus200k>0?'🎉 Chuyên cần':'',s.wageSource==='missing'?`Chưa có lương trong ghi chú, tạm tính ${DEFAULT_MONTH_WAGE.toLocaleString('en-US')}`:'',
+    const conf=s.confidence===undefined?'':`${{xanh:'🟢',vang:'🟡',do:'🔴'}[confidenceLevel(s)]} Tin cậy ${s.confidence}`;
+    const note=[conf,s.wageSource==='missing'?`Chưa có lương, tạm tính ${DEFAULT_MONTH_WAGE.toLocaleString('en-US')}`:'',
       s.missingOutDays?`${s.missingOutDays} ngày thiếu giờ`:''].filter(Boolean).join(' · ');
     const info=metaOf[emp.empName];
     // Tham chiếu sang sheet cá nhân: 'Tên sheet'!Ô  /  SUM('Tên sheet'!X10:X40)
