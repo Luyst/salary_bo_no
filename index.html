@@ -4,7 +4,6 @@
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
   <title>Tính Lương – Tiệm Bánh</title>
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:wght@700;900&display=swap');
@@ -257,7 +256,6 @@
         <label style="font-size:10px;color:var(--text-muted);white-space:nowrap" title="Cùng một người chấm công dưới 2 tên">Gộp vào:</label>
         <select id="alias-select" class="inp" style="padding:6px 8px;font-size:11px;max-width:140px" onchange="mergeCurrentInto(this.value)"></select>
       </div>
-      <button class="exp-btn" onclick="exportCurrentEmployee()">📥 Xuất 1 NV</button>
       <button class="exp-btn primary" onclick="exportAllInOne()">📦 Xuất Tổng Hợp</button>
     </div>
 

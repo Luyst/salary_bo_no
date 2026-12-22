@@ -1767,24 +1767,10 @@ function buildNotesReportSheet(){
 
 function sanitize(n){return n.replace(/[:\\\\/\?\*\[\]]/g,'').slice(0,31);}
 
-function appendEmployeeSheets(wb, emp, reportName) {
-  const {ws}=buildReportSheet(emp);
-  XLSX.utils.book_append_sheet(wb,ws,sanitize(reportName));
-}
-
-function exportCurrentEmployee() {
-  if(!allEmployeesData.length) return;
-  const emp=allEmployeesData[currentEmpIndex];
-  const wb=XLSX.utils.book_new();
-  appendEmployeeSheets(wb,emp,'Báo cáo');
-  XLSX.writeFile(wb,`BangLuong_${emp.empName.replace(/\s+/g,'_')}.xlsx`);
-}
-
-async function exportAllInOne() {
+function exportAllInOne() {
   if(!allEmployeesData.length) return;
   const d=new Date(); const tag=`${d.getDate().toString().padStart(2,'0')}-${(d.getMonth()+1).toString().padStart(2,'0')}-${d.getFullYear()}`;
 
-  // ── 1. File tổng hợp ─────────────────────────────────────────────────
   const wbAll=XLSX.utils.book_new();
   // Dựng sheet từng người trước để lấy vị trí ô, rồi sheet Tổng Hợp trỏ tham chiếu sang
   const used={};
@@ -1797,21 +1783,5 @@ async function exportAllInOne() {
   XLSX.utils.book_append_sheet(wbAll,buildStyledSummarySheet(built),'Tổng Hợp');
   if(noteBlocks.length) XLSX.utils.book_append_sheet(wbAll,buildNotesReportSheet(),'Ghi chú');
   built.forEach(b=>XLSX.utils.book_append_sheet(wbAll,b.ws,b.sheetName));
-  const allBuf=XLSX.write(wbAll,{bookType:'xlsx',type:'array',cellStyles:true});
-
-  // ── 2. ZIP ────────────────────────────────────────────────────────────
-  const zip=new JSZip();
-  zip.file(`BangLuong_TatCa_${tag}.xlsx`, allBuf);
-  const used2={};
-  allEmployeesData.forEach(emp=>{
-    const wbEmp=XLSX.utils.book_new();
-    let sn=sanitize(emp.empName);
-    if(used2[sn]){used2[sn]++;sn=sn.slice(0,28)+'_'+used2[sn];}else used2[sn]=1;
-    appendEmployeeSheets(wbEmp,emp,'Báo cáo');
-    const empBuf=XLSX.write(wbEmp,{bookType:'xlsx',type:'array',cellStyles:true});
-    zip.file(`BangLuong_${emp.empName.replace(/\s+/g,'_')}.xlsx`, empBuf);
-  });
-
-  const zipBlob=await zip.generateAsync({type:'blob'});
-  saveAs(zipBlob, `BangLuong_${tag}.zip`);
+  XLSX.writeFile(wbAll,`BangLuong_TatCa_${tag}.xlsx`,{bookType:'xlsx',cellStyles:true});
 }
