@@ -1035,9 +1035,9 @@ function calculate() {
     const confidence=Math.max(0,100-15*nRed-3*nYellow);
     const paidDays=isBep?workDays+1:0;
     const baseSalary=isBep?monthWage/30*paidDays:totalExpectedSalary;
-    // Chuyên cần: bếp đủ tháng (ngày làm + 1 ≥ số ngày của kỳ lương), bán hàng ≥ 20 ca
+    // Chuyên cần: bếp thực làm đủ mọi ngày của kỳ lương (không tính ngày cộng thêm ở paidDays), bán hàng ≥ 20 ca
     const periodDays=payPeriod?payPeriod.days:30;
-    const autoBonus200k=hourlyRate?0:(isBep?(paidDays>=periodDays?200000:0):(totalShifts>=20?200000:0));
+    const autoBonus200k=hourlyRate?0:(isBep?(workDays>=periodDays?200000:0):(totalShifts>=20?200000:0));
     // Tiền ăn: chỉ bếp (và bán hàng fulltime) có phụ cấp; về trước 13h30 thì ngày đó không có
     const hasMeal=!!prof.allowance&&!prof.noMeal&&(isBep||fulltime);
     const mealDays=hasMeal?Math.max(0,workDays-noMealDays):0;
@@ -1485,8 +1485,8 @@ function reportSummaryLines(emp, ctx){
   // Gồm cả thưởng lễ: chi tiết nằm ở cột "Thưởng" của từng ngày
   add('bonus','Thưởng',()=>F(`=SUM(${rg('Thưởng (₫)')})`,sumDayBonus,NUM));
   s.noteItems.filter(i=>i.kind==='thuong'&&!i.onDay).forEach((i,k)=>add('nb'+k,noteItemLabel(i.label),()=>V(i.amount)));
-  add('cc','Chuyên cần',r=>hasRows&&!s.hourlyRate
-    ? fmlCell(isBep?`=IF(B${ctx.rowOf('days')}>=${s.periodDays},200000,0)`:`=IF(SUM(${rg('Số ca')})>=20,200000,0)`,s.autoBonus200k,NUM)
+  add('cc','Chuyên cần',()=>hasRows&&!s.hourlyRate
+    ? fmlCell(isBep?`=IF(${RP.days}>=${s.periodDays},200000,0)`:`=IF(SUM(${rg('Số ca')})>=20,200000,0)`,s.autoBonus200k,NUM)
     : V(s.autoBonus200k));
   add('phat','Phạt',()=>F(`=SUM(${rg('Phạt 3k (₫)')})`,-sumPenalty,NUM));
   s.noteItems.filter(i=>i.kind==='tru').forEach((i,k)=>add('nd'+k,noteItemLabel(i.label),()=>V(i.amount)));
