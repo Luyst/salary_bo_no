@@ -37,7 +37,11 @@
     .drop-zone.has-file{border-color:var(--green);color:var(--green)}
     .drop-zone .icon{font-size:22px;margin-bottom:4px!important}
     .dstatus{margin-top:5px;font-size:10px}
-    input[type=file]{display:none}
+    /* Ô chọn file thật nằm trong suốt phủ kín khung: bấm là trình duyệt tự mở cửa sổ chọn file, không qua .click() (Safari có thể chặn) */
+    .drop-zone{position:relative}
+    .drop-zone:focus-within{border-color:var(--caramel)}
+    .drop-zone input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:0}
+    .drop-zone input[type=file]::file-selector-button{cursor:pointer}
     /* SETTINGS ROW */
     .settings-row{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
     .field{display:flex;flex-direction:column;gap:4px}
@@ -136,29 +140,29 @@
     <div class="branch-card" id="card-dd">
       <div class="bname">📍 Đống Đa</div>
       <div class="bmeta">Bếp 7h–17h · Bán hàng 8h–13h/13h–18h/17h–22h</div>
-      <div class="drop-zone" id="drop-dd" onclick="document.getElementById('file-dd').click()">
+      <div class="drop-zone" id="drop-dd">
+        <input type="file" id="file-dd" accept=".xlsx,.xls" multiple aria-label="Tải file chấm công Đống Đa">
         <div class="icon">📂</div><strong style="font-size:11px">Kéo thả hoặc nhấn</strong><br>.xlsx / .xls
         <div class="dstatus" id="status-dd"></div>
       </div>
-      <input type="file" id="file-dd" accept=".xlsx,.xls" multiple>
     </div>
     <div class="branch-card" id="card-hv">
       <div class="bname">📍 Hùng Vương</div>
       <div class="bmeta">Bếp 8h–18h · Bán hàng 8h–13h/13h–18h/17h–22h (FTA Report)</div>
-      <div class="drop-zone" id="drop-hv" onclick="document.getElementById('file-hv').click()">
+      <div class="drop-zone" id="drop-hv">
+        <input type="file" id="file-hv" accept=".xlsx,.xls" multiple aria-label="Tải file chấm công Hùng Vương">
         <div class="icon">📂</div><strong style="font-size:11px">Kéo thả hoặc nhấn</strong><br>.xlsx / .xls
         <div class="dstatus" id="status-hv"></div>
       </div>
-      <input type="file" id="file-hv" accept=".xlsx,.xls" multiple>
     </div>
     <div class="branch-card" id="card-nt">
       <div class="bname">📍 Núi Thành</div>
       <div class="bmeta">Bán hàng 8h–13h/13h–18h/17h–22h (3 Ca)</div>
-      <div class="drop-zone" id="drop-nt" onclick="document.getElementById('file-nt').click()">
+      <div class="drop-zone" id="drop-nt">
+        <input type="file" id="file-nt" accept=".xlsx,.xls" multiple aria-label="Tải file chấm công Núi Thành">
         <div class="icon">📂</div><strong style="font-size:11px">Kéo thả hoặc nhấn</strong><br>.xlsx / .xls
         <div class="dstatus" id="status-nt"></div>
       </div>
-      <input type="file" id="file-nt" accept=".xlsx,.xls" multiple>
     </div>
   </div>
 
@@ -174,7 +178,8 @@
   <div class="panel">
     <div class="panel-title">📝 Ghi Chú Nhân Viên <span style="font-size:10px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--text-muted)">— tải file .txt / .md / .docx, mỗi khối bắt đầu bằng dấu “-” + tên nhân viên</span></div>
     <div class="db-row" style="align-items:stretch">
-      <div class="drop-zone" id="drop-notes" style="flex:1;min-width:220px" onclick="document.getElementById('file-notes').click()">
+      <div class="drop-zone" id="drop-notes" style="flex:1;min-width:220px">
+        <input type="file" id="file-notes" accept=".txt,.md,.markdown,.docx,.text" aria-label="Tải file ghi chú nhân viên">
         <div class="icon">📝</div><strong style="font-size:11px">Kéo thả hoặc nhấn</strong><br>.txt / .md / .docx
         <div class="dstatus" id="status-notes"></div>
       </div>
@@ -183,9 +188,9 @@
         <div><button class="exp-btn" style="font-size:11px" onclick="clearNotes()">🗑 Xoá ghi chú</button></div>
       </div>
     </div>
-    <input type="file" id="file-notes" accept=".txt,.md,.markdown,.docx,.text">
     <div class="db-row" style="align-items:stretch;margin-top:10px">
-      <div class="drop-zone" id="drop-kitchen" style="flex:1;min-width:220px" onclick="document.getElementById('file-kitchen').click()">
+      <div class="drop-zone" id="drop-kitchen" style="flex:1;min-width:220px">
+        <input type="file" id="file-kitchen" accept=".xlsx,.xls" aria-label="Tải file phạt trễ của bếp">
         <div class="icon">⏰</div><strong style="font-size:11px">File phạt trễ của bếp</strong><br>.xlsx (phút vô ca trễ, trừ ×2 lương giờ)
         <div class="dstatus" id="status-kitchen"></div>
       </div>
@@ -194,7 +199,6 @@
         <div><button class="exp-btn" style="font-size:11px" onclick="clearKitchenLate()">🗑 Xoá file phạt bếp</button></div>
       </div>
     </div>
-    <input type="file" id="file-kitchen" accept=".xlsx,.xls">
     <div id="alias-panel" style="margin-top:10px"></div>
   </div>
 
