@@ -56,6 +56,11 @@
     .tbl-wrap{overflow-x:auto}
     table{width:100%;border-collapse:collapse;font-size:12px}
     thead th{padding:8px 10px;text-align:left;font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--text-muted);border-bottom:1px solid var(--border);white-space:nowrap;background:var(--surface)}
+    th[data-sort]{cursor:pointer;user-select:none}
+    th[data-sort]:hover,th[data-sort]:focus-visible{background:var(--surface2)}
+    th[aria-sort]{background:rgba(232,160,64,.12)}
+    th[aria-sort="ascending"]::after{content:' ▲'}
+    th[aria-sort="descending"]::after{content:' ▼'}
     tbody td{padding:7px 10px;border-bottom:1px solid var(--border);vertical-align:middle}
     tbody tr:hover td{background:rgba(255,255,255,.02)}
     tbody tr.selected-row td{background:rgba(232,160,64,.06)}
@@ -199,14 +204,14 @@
     <div class="panel" id="wage-missing" style="display:none;border-color:var(--red);font-size:12px;line-height:1.7"></div>
     <!-- OVERVIEW TABLE -->
     <div class="panel" id="overview-panel" style="display:none">
-      <div class="panel-title">📊 Tổng Hợp Tất Cả Nhân Viên</div>
+      <div class="panel-title">📊 Tổng Hợp Tất Cả Nhân Viên <span style="font-size:10px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--text-muted)">— bấm tiêu đề cột để sắp xếp, bấm lại để đảo chiều; file xuất ra theo đúng thứ tự này</span></div>
       <div class="tbl-wrap">
         <table>
-          <thead><tr>
-            <th>#</th><th>Nhân viên</th><th>Loại NV</th><th>Nơi làm</th>
-            <th>Lương tháng</th><th>Lương/giờ</th><th>Ngày làm</th><th>Tổng ca</th>
-            <th>Vi phạm</th><th>Lương gốc</th><th style="color:var(--red)">Trừ trễ/sớm</th><th>Phạt 3k</th>
-            <th style="color:var(--green)">Thưởng</th><th>Thực nhận</th><th title="Điểm tin cậy: 🟢 ≥90 khỏi xem, 🟡 70–89 nên xem ngày vàng, 🔴 dưới 70 phải xem ngày đỏ">Tin cậy</th><th>Ghi chú</th>
+          <thead id="overview-head"><tr>
+            <th data-sort="stt" title="Về thứ tự ban đầu">#</th><th data-sort="name">Nhân viên</th><th data-sort="role">Loại NV</th><th data-sort="branch">Nơi làm</th>
+            <th data-sort="month">Lương tháng</th><th data-sort="hour">Lương/giờ</th><th data-sort="days">Ngày làm</th><th data-sort="shifts">Tổng ca</th>
+            <th data-sort="violations">Vi phạm</th><th data-sort="base">Lương gốc</th><th data-sort="deduct" style="color:var(--red)">Trừ trễ/sớm</th><th data-sort="penalty">Phạt 3k</th>
+            <th data-sort="bonus" style="color:var(--green)">Thưởng</th><th data-sort="gross">Thực nhận</th><th data-sort="conf" title="Điểm tin cậy: 🟢 ≥90 khỏi xem, 🟡 70–89 nên xem ngày vàng, 🔴 dưới 70 phải xem ngày đỏ">Tin cậy</th><th data-sort="note">Ghi chú</th>
           </tr></thead>
           <tbody id="overview-body"></tbody>
         </table>
@@ -280,6 +285,7 @@
 <script src="js/note-ai.js"></script>
 <script src="js/shift-rules.js"></script>
 <script src="js/claude-note.js"></script>
+<script src="js/overview-sort.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

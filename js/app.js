@@ -72,6 +72,7 @@ let payPeriod = null;
 let aiNotes = null;      // cách đọc ghi chú của Claude mà kế toán đã duyệt: {period, answer}; null = đọc theo cú pháp
 const KITCHEN_DEFAULT = { dong_da:[7*60,17*60], hung_vuong:[8*60,18*60], nui_thanh:[8*60,18*60] };
 let currentEmpIndex = 0;
+let overviewSort = null;   // {key,dir} — null = thứ tự gốc. allEmployeesData không bị đổi thứ tự
 
 // ═══ LOCAL WORKSPACE (localStorage) ════════════════════
 const STORAGE_KEY='tinh_luong_workspace';
@@ -171,7 +172,7 @@ function resetWorkspace() {
   notesText=''; notesFileName=''; noteRawLines=[]; aiNotes=null; resetClaudePreview();
   aliasMap={}; punchSwap={}; noteBlockMap={}; noteNameMap={}; kitchenLateRaw=null; kitchenLateFileName=''; kitchenLateMap={};
   matchNotesToEmployees(); renderNotesReport();
-  currentEmpIndex=0;
+  currentEmpIndex=0; overviewSort=null;
   document.getElementById('emp-selector').innerHTML='';
   document.getElementById('calc-btn').disabled=true;
   document.getElementById('results').style.display='none';
@@ -1125,20 +1126,58 @@ function calculate() {
 }
 
 // ═══ RENDER OVERVIEW ══════════════════════════════════
+const overviewBonus=s=>s.totalBonusExtra+s.autoBonus200k+s.holidayBonus+s.noteBonus;
+const overviewDeduct=s=>s.totalLateDeduct+s.totalEarlyDeduct+s.totalLateFileDeduct;
+const overviewRole=s=>s.role==='lam_banh'?'🍞 Bếp':'🛍 Bán hàng';
+function overviewNote(emp){
+  const s=emp.stats;
+  return [s.autoBonus200k>0?'🎉 +200k':'',
+    noteDuplicates.includes(emp.empName)?'⚠️ 2 khối ghi chú':'',
+    !empProfiles[emp.empName]?'⚠️ Chưa có ghi chú':'',
+    s.missingOutDays?`⚠️ ${s.missingOutDays} ngày thiếu giờ`:''].filter(Boolean).join(' ');
+}
+
+// Giá trị dùng để xếp của từng cột (khóa = data-sort ở tiêu đề trong index.html)
+const OVERVIEW_TEXT_COLS=['name','role','branch','note'];
+const OVERVIEW_VALUES={
+  name:e=>e.empName, role:e=>stripEmoji(overviewRole(e.stats)), branch:e=>e.branchLabel, note:overviewNote,
+  month:e=>e.stats.hourlyRate?null:e.stats.monthWage,     // người trả theo giờ không có lương tháng → nằm cuối
+  hour:e=>e.stats.wageHour, days:e=>e.stats.workDays, shifts:e=>e.stats.totalShifts,
+  violations:e=>e.stats.lateDays+e.stats.earlyDays, base:e=>e.stats.baseSalary,
+  deduct:e=>overviewDeduct(e.stats), penalty:e=>e.stats.totalPenalty3k, bonus:e=>overviewBonus(e.stats),
+  gross:e=>e.stats.grossWage, conf:e=>e.stats.confidence,
+};
+// Thứ tự đang hiện trên bảng tổng hợp; file Excel xuất ra cũng theo thứ tự này
+function employeesInOrder(){
+  return overviewSort?OverviewSort.sortBy(allEmployeesData,OVERVIEW_VALUES[overviewSort.key],overviewSort.dir):allEmployeesData;
+}
+function initOverviewSort(){
+  const head=document.getElementById('overview-head');
+  if(!head||typeof OverviewSort==='undefined') return;   // trình duyệt còn giữ index.html bản cũ: bỏ qua, không chặn việc khôi phục dữ liệu
+  const sortFrom=event=>{
+    const th=event.target.closest('th[data-sort]'); if(!th) return;
+    const key=th.dataset.sort;
+    overviewSort=OverviewSort.nextSort(overviewSort,key,OVERVIEW_TEXT_COLS.includes(key));
+    renderOverview();
+  };
+  head.querySelectorAll('th[data-sort]').forEach(th=>{ th.tabIndex=0; });
+  head.addEventListener('click',sortFrom);
+  head.addEventListener('keydown',event=>{ if(event.key==='Enter'||event.key===' '){ event.preventDefault(); sortFrom(event); } });
+}
+
 function renderOverview() {
-  document.getElementById('overview-body').innerHTML = allEmployeesData.map((emp,i) => {
-    const s=emp.stats;
-    const bonusTotal=s.totalBonusExtra+s.autoBonus200k+s.holidayBonus+s.noteBonus;
-    const deduct=s.totalLateDeduct+s.totalEarlyDeduct+s.totalLateFileDeduct;
-    const note=[s.autoBonus200k>0?'🎉 +200k':'',
-      noteDuplicates.includes(emp.empName)?'⚠️ 2 khối ghi chú':'',
-      !empProfiles[emp.empName]?'⚠️ Chưa có ghi chú':'',
-      s.missingOutDays?`⚠️ ${s.missingOutDays} ngày thiếu giờ`:''].filter(Boolean).join(' ');
-    const roleLabel=s.role==='lam_banh'?'🍞 Bếp':'🛍 Bán hàng';
+  document.querySelectorAll('#overview-head th[data-sort]').forEach(th=>{
+    if(overviewSort&&th.dataset.sort===overviewSort.key) th.setAttribute('aria-sort',overviewSort.dir>0?'ascending':'descending');
+    else th.removeAttribute('aria-sort');
+  });
+  const indexOf=new Map(allEmployeesData.map((e,i)=>[e,i]));
+  document.getElementById('overview-body').innerHTML = employeesInOrder().map((emp,pos) => {
+    const s=emp.stats, i=indexOf.get(emp);
+    const bonusTotal=overviewBonus(s), deduct=overviewDeduct(s), note=overviewNote(emp), roleLabel=overviewRole(s);
     const confHtml=confidenceBadge(s);
     const wv=wageExpr[emp.empName]??(wageState[emp.empName]??s.monthWage);
     return `<tr class="${i===currentEmpIndex?'selected-row':''}" onclick="selectEmp(${i})" style="cursor:pointer">
-      <td class="c-muted">${i+1}</td>
+      <td class="c-muted">${pos+1}</td>
       <td class="c-bold">${escHtml(emp.empName)}</td>
       <td style="font-size:11px">${roleLabel}</td>
       <td style="font-size:11px;color:var(--text-muted)">${emp.branchLabel||'—'}</td>
@@ -1769,7 +1808,7 @@ function buildStyledSummarySheet(built) {
   let sLateM=0,sEarlyM=0,sOTM=0,sBase=0,sDedLate=0,sDedEarly=0,sBonus=0,s200=0,sPen=0,sGross=0,sMeal=0,sBhxh=0,sOther=0,sUng=0;
   const firstRow=2;
 
-  allEmployeesData.forEach(emp=>{
+  employeesInOrder().forEach(emp=>{
     const s=emp.stats; const wm=(s.wageHour||1)/60;
     let lateM=0,earlyM=0,otM=0,dedLate=0,dedEarly=0;
     emp.processedRows.forEach(r=>{
@@ -1929,7 +1968,7 @@ async function exportAllInOne() {
   const wbAll=XLSX.utils.book_new();
   // Dựng sheet từng người trước để lấy vị trí ô, rồi sheet Tổng Hợp trỏ tham chiếu sang
   const used={};
-  const built=allEmployeesData.map(emp=>{
+  const built=employeesInOrder().map(emp=>{
     let sn=sanitize(emp.empName);
     if(used[sn]){used[sn]++;sn=sn.slice(0,28)+'_'+used[sn];}else used[sn]=1;
     const {ws,meta}=buildReportSheet(emp);
@@ -1957,4 +1996,5 @@ async function exportAllInOne() {
 
 // Chạy cuối file: khôi phục dữ liệu đã lưu sẽ tính lương ngay, nên mọi hằng số phải được khai báo xong
 renderClaudePanel();
+initOverviewSort();
 initLocal();
