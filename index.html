@@ -41,7 +41,7 @@
     .drop-zone:hover,.drop-zone.drag-over{border-color:var(--caramel);background:rgba(232,160,64,.06);color:var(--caramel)}
     .drop-zone.has-file{border-color:var(--green);color:var(--green)}
     .drop-zone .icon{font-size:22px;margin-bottom:4px!important}
-    .dstatus{margin-top:5px;font-size:10px}
+    .dstatus{margin-top:5px;font-size:10px;line-height:1.6;white-space:pre-line}
     /* Ô chọn file thật nằm trong suốt phủ kín khung: bấm là trình duyệt tự mở cửa sổ chọn file, không qua .click() (Safari có thể chặn) */
     .drop-zone{position:relative}
     .drop-zone:focus-within{border-color:var(--caramel)}
@@ -146,6 +146,7 @@
     <div class="icon">🗂️</div><strong style="font-size:12px">Tải cả 3 chi nhánh một lần</strong><br>Kéo thả 3 thư mục Đống Đa, Hùng Vương, Núi Thành vào đây, hoặc nhấn để chọn thư mục chứa cả 3
     <div class="dstatus" id="status-all" role="status"></div>
   </div>
+  <div class="bmeta">Cần sửa chấm công của một người thì chỉ tải lại file của người đó vào đúng chi nhánh, những người khác giữ nguyên.</div>
   <div class="branch-grid">
     <div class="branch-card" id="card-dd">
       <div class="bname">📍 Đống Đa</div>
@@ -298,6 +299,7 @@
 <script src="js/shift-rules.js"></script>
 <script src="js/overview-sort.js"></script>
 <script src="js/branch-folder.js"></script>
+<script src="js/branch-merge.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
