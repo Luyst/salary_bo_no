@@ -75,6 +75,7 @@ let overviewSort = null;   // {key,dir} — null = thứ tự gốc. allEmployee
 
 // ═══ LOCAL WORKSPACE (localStorage) ════════════════════
 const STORAGE_KEY='tinh_luong_workspace';
+const BACKUP_KEY=STORAGE_KEY+'_du_phong';   // bản đã lưu mà app không mở được, giữ nguyên để còn cứu
 const BR_KEY={dong_da:'dd',hung_vuong:'hv',nui_thanh:'nt'};
 
 function setSaveStatus(message, state='') {
@@ -148,14 +149,20 @@ function restoreSnapshot(snapshot={}) {
   }
 }
 function initLocal() {
+  let raw=null;
   try {
-    const raw=localStorage.getItem(STORAGE_KEY);
+    raw=localStorage.getItem(STORAGE_KEY);
     if (raw) { restoreSnapshot(JSON.parse(raw)); setSaveStatus('Đã khôi phục dữ liệu đã lưu trên máy','saved'); }
     else setSaveStatus('Dữ liệu sẽ tự lưu vào máy này');
   } catch (error) {
     console.error(error);
-    setSaveStatus(`Không đọc được dữ liệu đã lưu: ${error.message}`,'error');
+    // Lần lưu kế tiếp sẽ ghi đè STORAGE_KEY, nên cất bản cũ sang chỗ khác trước
+    let kept=false;
+    try { if (raw) { if (!localStorage.getItem(BACKUP_KEY)) localStorage.setItem(BACKUP_KEY,raw); kept=true; } } catch (e) { console.error(e); }
+    setSaveStatus(`Không mở được dữ liệu đã lưu: ${error.message}`+(kept?'. Bản cũ vẫn được giữ trong máy, hãy báo người làm app trước khi bấm Xóa phiên':''),'error');
   }
+  // App đang mở ở hai tab: tab kia vừa lưu thì tab này nạp lại, để không ghi đè bản mới bằng bản cũ
+  window.addEventListener('storage',event=>{ if (event.key===STORAGE_KEY||event.key===null) location.reload(); });
   document.addEventListener('keydown',event=>{
     if ((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s') { event.preventDefault(); markDirty(); }
   });
@@ -163,6 +170,7 @@ function initLocal() {
 function resetWorkspace() {
   if (!confirm('Xóa toàn bộ dữ liệu phiên làm việc này (file đã tải, thưởng, lương/giờ, giờ nhập tay...) để bắt đầu mới?')) return;
   localStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem(BACKUP_KEY);
   branchRaw={ dong_da:[], hung_vuong:[], nui_thanh:[] };
   allEmployeesData=[];
   notificationState={}; bonusState={}; roleState={}; wageState={}; wageExpr={}; clockOutOverride={}; clockInOverride={};
@@ -463,10 +471,10 @@ function setupKitchenZone(){
       try{
         const wb=XLSX.read(e.target.result,{type:'array',cellDates:false});
         const raw=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:null});
-        kitchenLateRaw=raw; kitchenLateFileName=file.name;
         if(!Object.keys(NoteRules.parseKitchenLateSheet(raw)).length) throw new Error('Không thấy bảng "tên NV / ngày / phút trễ" trong file');
+        kitchenLateRaw=raw; kitchenLateFileName=file.name;
         matchNotesToEmployees(); renderNotesReport(); if(allEmployeesData.length) calculate(); markDirty();
-      }catch(err){ console.error(err); kitchenLateRaw=null; const st=document.getElementById('status-kitchen'); if(st) st.textContent='❌ '+err.message; }
+      }catch(err){ console.error(err); const st=document.getElementById('status-kitchen'); if(st) st.textContent='❌ '+err.message+(kitchenLateFileName?` · vẫn dùng ${kitchenLateFileName}`:''); }
       input.value='';
     };
     reader.readAsArrayBuffer(file);
