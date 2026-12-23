@@ -405,34 +405,84 @@ function suggestAliases(names){
   return out;
 }
 
-// ── File phạt trễ của bếp ("tháng 11.xlsx") ──
-// Bảng dưới: một dòng tên NV, dưới mỗi tên có cột ngày (bên trái) và cột phút trễ.
-function parseKitchenLateSheet(raw){
-  const res={};                                    // tên trong file → {dd/mm/yyyy: phút}
-  if(!raw||!raw.length) return res;
-  const isDate=v=>v!=null&&/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(String(v).trim());
-  for(let r=0;r<raw.length-1;r++){
-    const row=raw[r]||[], next=raw[r+1]||[];
+// ── File phạt trễ của bếp ("tháng N.xlsx") ──
+// Đọc được 2 dạng:
+//  · file gốc: dòng đầu là các ngày của kỳ, mỗi nhân viên một dòng, cuối dòng là "Tổng"
+//  · file đã xử lý: mỗi nhân viên một cặp cột "ngày | phút trễ". File có cả hai thì dùng bảng này,
+//    vì kế toán đã cộng thêm các dòng ghi tay ("9/11 trễ 15p") vào đó.
+// Ô ngày có thể là chữ "24/10/2026" hoặc số ngày của Excel (46319).
+function lateCellMs(v){
+  if(typeof v==='number') return Number.isInteger(v)&&v>=40000&&v<80000?Date.UTC(1899,11,30)+v*86400000:null;
+  return v!=null&&/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(String(v).trim())?dayMsOf(String(v).trim()):null;
+}
+// → {table:{tên: {dd/mm/yyyy: phút}}, dates:[mốc ngày có trong bảng], unread:[ô/dòng app không hiểu]}
+function parseKitchenLate(raw){
+  const table={}, dates=new Set(), unread=[];
+  const put=(name,ms,v)=>{
+    dates.add(ms);
+    if(v==null||String(v).trim()==='') return;
+    const mins=Number(v), day=dateStrOfMs(ms);
+    if(!(mins>=0)) unread.push(`${name} ${day}: "${String(v).trim()}"`);
+    else if(mins>0) table[name][day]=mins;
+  };
+  const done=()=>({table,dates:[...dates].sort((a,b)=>a-b),unread});
+  const rows=raw||[];
+  for(let r=0;r<rows.length-1;r++){
+    const row=rows[r]||[], next=rows[r+1]||[];
     const cols=[];
-    row.forEach((v,c)=>{ if(typeof v==='string'&&v.trim()&&c>0&&isDate(next[c-1])) cols.push(c); });
+    row.forEach((v,c)=>{ if(typeof v==='string'&&v.trim()&&c>0&&lateCellMs(v)==null&&lateCellMs(next[c-1])!=null) cols.push(c); });
     if(cols.length<2) continue;
     cols.forEach(c=>{
-      const name=String(row[c]).trim(); const map={};
-      for(let k=r+1;k<raw.length;k++){
-        const d=(raw[k]||[])[c-1];
-        if(!isDate(d)) continue;
-        const [dd,mm,yy]=String(d).trim().split('/');
-        const mins=Number((raw[k]||[])[c])||0;
-        if(mins>0) map[`${dd.padStart(2,'0')}/${mm.padStart(2,'0')}/${yy}`]=mins;
+      const name=String(row[c]).trim(); table[name]={};
+      for(let k=r+1;k<rows.length;k++){
+        const ms=lateCellMs((rows[k]||[])[c-1]);
+        if(ms!=null) put(name,ms,(rows[k]||[])[c]);
       }
-      res[name]=map;
     });
-    break;
+    return done();
   }
-  return res;
+  for(let r=0;r<rows.length-1;r++){
+    const cols=[];
+    (rows[r]||[]).forEach((v,c)=>{ const ms=lateCellMs(v); if(c>0&&ms!=null) cols.push({c,ms}); });
+    if(cols.length<2) continue;
+    const nameCol=cols[0].c-1;
+    let inTable=true;
+    for(let k=r+1;k<rows.length;k++){
+      const cells=rows[k]||[], name=String(cells[nameCol]==null?'':cells[nameCol]).trim();
+      if(/^(nhan vien|tong|tong cong)$/.test(normVn(name))) inTable=false;   // bảng cộng tổng ở dưới
+      if(inTable&&name){
+        table[name]=table[name]||{};
+        cols.forEach(({c,ms})=>put(name,ms,cells[c]));
+      }else cells.forEach(v=>{                                               // "Hoa 30/10 trễ 15p" ghi ngoài bảng
+        if(typeof v==='string'&&/\d/.test(v)&&(/\btre\b/.test(normVn(v))||/\d\s*(p|phút|')(?![\wÀ-ỹ])/i.test(v))) unread.push(v.trim());
+      });
+    }
+    return done();
+  }
+  return done();
+}
+function parseKitchenLateSheet(raw){ return parseKitchenLate(raw).table; }
+
+// Dòng ngày trong file hay bị để nguyên của tháng trước. Khi KHÔNG ngày nào thuộc kỳ đang tính,
+// trả về số ngày phải dời để cột đầu kỳ của file trùng ngày đầu kỳ đang tính; còn lại trả về 0.
+function kitchenLateShift(dates, period){
+  if(!period||!dates.length||dates.some(ms=>inPeriod(ms,period))) return 0;
+  return Math.round((period.start-periodFromDates(dates.map(dateStrOfMs)).start)/86400000);
+}
+// Dời ngày của cả bảng; phút rơi ra ngoài kỳ thì trả về trong lost để báo, không lặng lẽ bỏ
+function shiftKitchenLate(table, days, period){
+  const out={}, lost=[];
+  Object.keys(table).forEach(name=>{
+    out[name]={};
+    Object.keys(table[name]).forEach(d=>{
+      const ms=dayMsOf(d)+days*86400000;
+      if(inPeriod(ms,period)) out[name][dateStrOfMs(ms)]=table[name][d]; else lost.push(`${name} ${d}: ${table[name][d]}'`);
+    });
+  });
+  return {table:out,lost};
 }
 
-const api={normVn,moneyOf,moneyMatch,bonusDates,parsePerShift,isShopBonusLine,isShopRuleHeader,isHolidayHeader,periodFromDates,dayMsOf,dateStrOfMs,datesIn,parseHeader,parseEmployeeNote,parseGlobalNote,matchShortName,noteNameTokens,assignNoteBlocks,suggestAliases,parseKitchenLateSheet};
+const api={normVn,moneyOf,moneyMatch,bonusDates,parsePerShift,isShopBonusLine,isShopRuleHeader,isHolidayHeader,periodFromDates,dayMsOf,dateStrOfMs,datesIn,parseHeader,parseEmployeeNote,parseGlobalNote,matchShortName,noteNameTokens,assignNoteBlocks,suggestAliases,parseKitchenLate,parseKitchenLateSheet,kitchenLateShift,shiftKitchenLate};
 if(typeof module!=='undefined'&&module.exports) module.exports=api;
 root.NoteRules=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
