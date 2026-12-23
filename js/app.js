@@ -187,19 +187,36 @@ function resetWorkspace() {
   document.getElementById('overview-panel').style.display='none';
   document.getElementById('empty-note').style.display='block';
   Object.values(BR_KEY).forEach(k=>{ document.getElementById('file-'+k).value=''; });
+  document.getElementById('status-all').textContent='';
   updateAllZoneStatuses();
   setSaveStatus('Đã xóa — bắt đầu phiên mới');
 }
 // Đồng bộ ô upload với dữ liệu đang có (kể cả sau khi khôi phục/xóa phiên)
-function updateZoneStatus(branch, failedNames=[]) {
+function updateZoneStatus(branch, failedNames=[], messages=[]) {
   const key=BR_KEY[branch];
   const zone=document.getElementById('drop-'+key);
   const statusEl=document.getElementById('status-'+key);
   const n=branchRaw[branch].length;
   zone.classList.toggle('has-file',n>0);
-  let text=n>0?`✓ ${n} NV`:'';
-  if (failedNames.length) text+=(text?' · ':'')+`⚠ Không đọc được: ${failedNames.join(', ')}`;
-  statusEl.textContent=text;
+  const lines=n>0?[`✓ ${n} NV`]:[];
+  lines.push(...messages);
+  if (failedNames.length) lines.push(`⚠ Không đọc được: ${failedNames.join(', ')}`);
+  BranchMerge.duplicates(branchRaw[branch]).forEach(d=>
+    lines.push(`⚠ Trùng tên ${d.name}${d.files.length>1?` (${d.files.join(', ')})`:''}: mỗi ngày app chỉ tính một file. Sửa tên trong file bị nhầm rồi tải lại file đó`));
+  statusEl.textContent=lines.join('\n');
+}
+// Nói rõ lượt tải vừa rồi đã thay ai, để kế toán biết chỉ cần tải lại file đã sửa
+function uploadMessages({list,replaced,added}, hadData) {
+  if (!hadData) return [];
+  const few=l=>l.slice(0,5).join(', ')+(l.length>5?` và ${l.length-5} người nữa`:'');
+  const changed=replaced.filter(r=>r.changedDays||r.oldName), same=replaced.filter(r=>!r.changedDays&&!r.oldName);
+  const others=list.length-replaced.length-added.length;
+  const out=[];
+  if (changed.length) out.push(`↻ Đã thay: ${few(changed.map(r=>`${r.name} (${r.oldName?`trước ghi tên ${r.oldName}, `:''}đổi ${r.changedDays} ngày)`))}`);
+  if (same.length) out.push(`= Giống bản cũ, không có gì đổi: ${few(same.map(r=>r.name))}`);
+  if (added.length) out.push(`＋ Thêm người mới: ${few(added)}`);
+  if (others>0) out.push(`${others} người khác giữ nguyên`);
+  return out;
 }
 function updateAllZoneStatuses(){ Object.keys(BR_KEY).forEach(b=>updateZoneStatus(b)); }
 
@@ -604,11 +621,70 @@ function setupZone(zoneId, inputId, branch) {
 setupZone('drop-dd','file-dd','dong_da');
 setupZone('drop-hv','file-hv','hung_vuong');
 setupZone('drop-nt','file-nt','nui_thanh');
+setupAllBranchesZone();
 setupNotesZone();
 setupKitchenZone();
 
+// ═══ TẢI CẢ 3 CHI NHÁNH ═══════════════════════════════
+// Đọc hết file trong một mục kéo thả (file hoặc thư mục, kể cả thư mục con) → [{path,file}]
+async function readDroppedEntry(entry) {
+  if (entry.isFile) {
+    const file = await new Promise((ok,fail) => entry.file(ok,fail));
+    return [{path:entry.fullPath.replace(/^\//,''), file}];
+  }
+  const reader = entry.createReader(), children = [];
+  // readEntries trả từng đợt (Chrome tối đa 100), gọi tới khi rỗng
+  for (;;) {
+    const batch = await new Promise((ok,fail) => reader.readEntries(ok,fail));
+    if (!batch.length) break;
+    children.push(...batch);
+  }
+  return (await Promise.all(children.map(readDroppedEntry))).flat();
+}
+function setupAllBranchesZone() {
+  const zone = document.getElementById('drop-all');
+  const input = document.getElementById('file-all');
+  const status = document.getElementById('status-all');
+  let busy = false;
+  const load = async getItems => {
+    if (busy) return;
+    busy = true;
+    status.textContent = 'Đang đọc…';
+    try { status.textContent = await processAllBranches(await getItems); }
+    catch (err) { console.error(err); status.textContent = `⚠ Không đọc được thư mục: ${err.message}`; }
+    finally { busy = false; input.value = ''; }
+  };
+  zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('drag-over'); });
+  zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
+  zone.addEventListener('drop', e => {
+    e.preventDefault(); zone.classList.remove('drag-over');
+    // Phải lấy entry ngay trong sự kiện drop, sau đó trình duyệt xoá danh sách
+    const entries = Array.from(e.dataTransfer.items).map(i => i.webkitGetAsEntry()).filter(Boolean);
+    if (entries.length) load(Promise.all(entries.map(readDroppedEntry)).then(lists => lists.flat()));
+  });
+  input.addEventListener('change', () => {
+    if (input.files.length) load(Array.from(input.files, file => ({path:file.webkitRelativePath||file.name, file})));
+  });
+}
+async function processAllBranches(items) {
+  const {groups, unknown} = BranchFolder.groupByBranch(items);
+  const done = [], missing = [];
+  for (const branch of Object.keys(BRANCHES)) {
+    const label = BRANCHES[branch].label;
+    if (!groups[branch].length) { missing.push(label); continue; }
+    const failed = await processFiles(groups[branch], branch);
+    done.push(`${label} ${groups[branch].length-failed.length}/${groups[branch].length} file`);
+  }
+  const parts = [];
+  if (done.length) parts.push(`✓ Đã đọc: ${done.join(', ')}`);
+  if (missing.length) parts.push(`⚠ Không thấy file Excel của: ${missing.join(', ')}`);
+  if (unknown.length) parts.push(`⚠ Bỏ qua ${unknown.length} file không nằm trong thư mục chi nhánh: ${unknown.slice(0,5).join(', ')}${unknown.length>5?'…':''}`);
+  return parts.join(' · ');
+}
+
 // ═══ PROCESS FILES ════════════════════════════════════
 function processFiles(files, branch) {
+  // Trả về Promise, xong khi dữ liệu chi nhánh này đã vào bảng
   const promises = Array.from(files).map(file => new Promise(resolve => {
     const reader = new FileReader();
     reader.onerror = () => resolve({name:file.name, parsed:null});
@@ -620,23 +696,52 @@ function processFiles(files, branch) {
         const parsed = branch==='hung_vuong' ? parseSheetHungVuong(raw,file.name)
                      : branch==='nui_thanh'  ? parseSheetNuiThanh(raw,file.name)
                      : parseSheetDongDa(raw,file.name);
+        parsed.fileName = file.name;
         resolve({name:file.name, parsed:(parsed&&parsed.rows.length>0)?parsed:null});
       } catch(err) { console.error(err); resolve({name:file.name, parsed:null}); }
     };
     reader.readAsArrayBuffer(file);
   }));
-  Promise.all(promises).then(results => {
+  return Promise.all(promises).then(results => {
     const valid = results.filter(r => r.parsed).map(r => { r.parsed.branch = branch; return r.parsed; });
     const failed = results.filter(r => !r.parsed).map(r => r.name);
-    // Cộng dồn vào dữ liệu đang có: file mới của cùng nhân viên thay bản cũ, NV khác giữ nguyên
-    const newNames = new Set(valid.map(v => v.empName.trim().toLowerCase()));
-    branchRaw[branch] = branchRaw[branch].filter(e => !newNames.has(e.empName.trim().toLowerCase())).concat(valid);
-    updateZoneStatus(branch, failed);
-    resetClaudePreview();                            // chấm công đổi thì phần chênh lệch đang chờ duyệt không còn đúng
     document.getElementById('file-'+BR_KEY[branch]).value='';
+    if (!startPeriodIfNew(valid)) {
+      updateZoneStatus(branch, failed, ['Đã huỷ, dữ liệu cũ giữ nguyên']);
+      return results.map(r => r.name);
+    }
+    // File mới của cùng nhân viên thay bản cũ, NV khác giữ nguyên
+    const hadData = branchRaw[branch].length > 0;
+    const merged = BranchMerge.mergeBranch(branchRaw[branch], valid);
+    branchRaw[branch] = merged.list;
+    resetClaudePreview();                            // chấm công đổi thì phần chênh lệch đang chờ duyệt không còn đúng
+    updateZoneStatus(branch, failed, uploadMessages(merged, hadData));
+    // Giữ đúng người đang xem, kể cả khi danh sách dài thêm
+    const viewing = allEmployeesData[currentEmpIndex]?.empName;
     rebuildAndCalculate(currentEmpIndex);
+    const at = allEmployeesData.findIndex(e => e.empName === viewing);
+    if (at >= 0 && at !== currentEmpIndex) rebuildAndCalculate(at);
     markDirty();
+    return failed;
   });
+}
+
+// File vừa tải thuộc kỳ lương khác với dữ liệu đang có: hỏi trước, rồi bỏ chấm công kỳ cũ ở cả 3 chi nhánh.
+// Chi nhánh nào đã nạp file kỳ mới thì không bị đụng tới. Trả về false nếu kế toán bấm Huỷ.
+function startPeriodIfNew(valid) {
+  const period = BranchMerge.mainPeriod(valid);
+  if (!period) return true;
+  const isOld = e => { const p = BranchMerge.periodOf(e.rows); return p && p !== period; };
+  const old = Object.values(branchRaw).flat().filter(isOld);
+  if (!old.length) return true;
+  const label = p => { const [y,m] = p.split('-'); return `${+m}/${y}`; };
+  const ok = confirm(`File vừa tải là kỳ lương ${label(period)}, còn trong app đang có chấm công kỳ ${label(BranchMerge.mainPeriod(old))} (${old.length} file).\n\n`
+    + `Bấm OK để chuyển sang kỳ ${label(period)}: chấm công kỳ cũ ở cả 3 chi nhánh sẽ bị bỏ khỏi app. Ghi chú và file phạt bếp vẫn giữ, nhớ tải bản của kỳ mới.\n\n`
+    + `Bấm Huỷ nếu tải nhầm file, dữ liệu đang có giữ nguyên.`);
+  if (!ok) return false;
+  Object.keys(branchRaw).forEach(b => { branchRaw[b] = branchRaw[b].filter(e => !isOld(e)); });
+  updateAllZoneStatuses();
+  return true;
 }
 
 function rebuildAndCalculate(selectedIndex=0) {
