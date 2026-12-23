@@ -64,7 +64,7 @@ let noteNameMap = {};     // normVn(tên ngắn trong danh sách xin trễ) → 
 let kitchenLateRaw = null, kitchenLateFileName = '';  // file phạt trễ của bếp (đã đọc thành bảng)
 let kitchenLateMap = {};  // tên trong file phạt trễ → tên NV
 let empProfiles = {};     // tên NV → kết quả NoteRules.parseEmployeeNote
-let globalRules = { salesOtDates:[], holidayDates:[], holidayTiers:[], holidayKitchen:0, lateList:[], unparsed:[] };
+let globalRules = { salesOtDates:[], holidayDates:[], holidayTiers:[], holidayKitchen:0, perShift:[], lateList:[], unparsed:[] };
 let lateExcuse = {}, lateUnresolved = [];   // 'Tên|dd/mm/yyyy' → true; tên ngắn chưa gắn được
 let kitchenLate = {}, kitchenLateUnresolved = []; // tên NV → {ngày: phút}
 let noteDuplicates = []; // NV bị gắn ≥2 khối ghi chú
@@ -289,7 +289,9 @@ function matchNotesToEmployees(){
       if(!isMoneyLine&&((r.full&&r.best.length===1)||isWageHeader)) header=line.trim();
     }
     if(header!==null){ cur={header,lines:[header]}; noteBlocks.push(cur); return; }
-    if(cur) cur.lines.push(line.trim()); else noteOrphans.push(line.trim());
+    if(cur&&NoteRules.isHolidayHeader(line)) cur=null;       // "thưởng lễ 19-20/11" viết liền: hết khối của người phía trên
+    // Mức thưởng của cả tiệm viết liền dưới tên một người vẫn là quy tắc chung
+    if(cur&&!NoteRules.isShopBonusLine(line)) cur.lines.push(line.trim()); else noteOrphans.push(line.trim());
   });
 
   payPeriod=NoteRules.periodFromDates(allEmployeesData.flatMap(e=>e.rows.map(r=>r.dateStr)));
@@ -297,7 +299,7 @@ function matchNotesToEmployees(){
   const blockCount={};
   noteBlocks.forEach(block=>{
     const prof=NoteRules.parseEmployeeNote(block.lines,payPeriod);
-    block.isPerson=!!(prof.monthWage||prof.hourlyRate);
+    block.isPerson=!!(prof.monthWage||prof.hourlyRate)&&!NoteRules.isShopRuleHeader(block.header);  // số trong "bán hàng mỗi ca 100.000" không phải lương
     block.key=normVn(block.header);
     block.manual=Object.prototype.hasOwnProperty.call(noteBlockMap,block.key);   // kế toán đã chọn tay
   });
@@ -407,9 +409,16 @@ function renderNotesReport(){
   const rules=[];
   if(payPeriod) rules.push(`Kỳ lương ${NoteRules.dateStrOfMs(payPeriod.start)} → ${NoteRules.dateStrOfMs(payPeriod.end)} (${payPeriod.days} ngày)`);
   if(g.salesOtDates.length) rules.push(`Bán hàng tính thêm giờ: ${g.salesOtDates.map(d=>d.slice(0,5)).join(', ')}`);
-  if(g.holidayDates.length) rules.push(`Thưởng lễ ${g.holidayDates.map(d=>d.slice(0,5)).join(', ')}: ${g.holidayTiers.map(t=>`${t.min}${t.max==null||t.max===Infinity?'+':'–'+t.max} ca +${t.amount/1000}k`).join(', ')}${g.holidayKitchen?`, bếp +${g.holidayKitchen/1000}k`:''}`);
-  const holidayMissing=!g.holidayDates.length?'Ghi chú không có thưởng lễ trong kỳ này (nếu có lễ, thêm dòng “thưởng lễ 19-20/11” và các mức vào file)'
-    :[!g.holidayTiers.length?'bán hàng':'',!g.holidayKitchen?'bếp':''].filter(Boolean).map(x=>'chưa có mức thưởng lễ cho '+x).join(', ');
+  if(g.holidayDates.length){
+    const levels=[...g.holidayTiers.map(t=>`${t.min}${t.max==null||t.max===Infinity?'+':t.max===t.min?'':'–'+t.max} ca +${t.amount/1000}k`),...(g.holidayKitchen?[`bếp +${g.holidayKitchen/1000}k`]:[])];
+    rules.push(`Thưởng lễ ${g.holidayDates.map(d=>d.slice(0,5)).join(', ')}${levels.length?': '+levels.join(', '):''}`);
+  }
+  g.perShift.forEach(p=>rules.push(`${p.role==='lam_banh'?'Bếp':'Bán hàng'} mỗi ${p.unit==='ca'?'ca':'ngày'} +${fmtMoney(p.amount)}: ${p.dates?(p.dates.map(d=>d.slice(0,5)).join(', ')||'ngày ngoài kỳ lương, không tính'):'mọi ngày trong kỳ'}`));
+  const perShiftNoDate=g.perShift.some(p=>!p.dates);
+  const perShiftTwice=g.holidayTiers.length&&g.perShift.some(p=>p.role==='ban_hang'&&(!p.dates||p.dates.some(d=>g.holidayDates.includes(d))));
+  const hasSalesRule=g.holidayTiers.length||g.perShift.some(p=>p.role==='ban_hang'), hasKitchenRule=g.holidayKitchen||g.perShift.some(p=>p.role==='lam_banh');
+  const holidayMissing=!g.holidayDates.length?g.perShift.length?'':'Ghi chú không có thưởng lễ trong kỳ này (nếu có lễ, thêm dòng “thưởng lễ 19-20/11” và các mức vào file)'
+    :[!hasSalesRule?'bán hàng':'',!hasKitchenRule?'bếp':''].filter(Boolean).map(x=>'chưa có mức thưởng lễ cho '+x).join(', ');
   if(g.lateList.length) rules.push(`Danh sách xin trễ: ${g.lateList.length} lượt`);
   el.className='';
   el.innerHTML=`
@@ -417,6 +426,8 @@ function renderNotesReport(){
       <div style="font-weight:600;margin-bottom:4px">Kết quả gắn ghi chú (${noteBlocks.length} khối)</div>
       ${rules.map(x=>`<div style="color:var(--text-muted)">📌 ${escHtml(x)}</div>`).join('')}
       ${holidayMissing?`<div style="color:var(--caramel)">⚠️ ${escHtml(holidayMissing[0].toUpperCase()+holidayMissing.slice(1))}</div>`:''}
+      ${perShiftNoDate?`<div style="color:var(--red)">⚠️ Thưởng mỗi ca không ghi ngày nên đang cộng cho mọi ca trong kỳ. Nếu chỉ áp dụng vài ngày, ghi thêm ngày, ví dụ “Ngày 19-20/11 bán hàng mỗi ca được 100.000”</div>`:''}
+      ${perShiftTwice?`<div style="color:var(--red)">⚠️ Cùng ngày lễ có cả mức theo số ca và mức mỗi ca, app đang cộng cả hai. Hãy bỏ bớt một dòng nếu ghi trùng</div>`:''}
       <div style="color:var(--green)">✅ Đã gắn: ${r.matched.length}</div>
       ${li(r.matched,m=>`<div style="padding-left:12px;color:var(--text-muted)">• ${escHtml(m.noteName)} → <strong style="color:var(--text)">${escHtml(m.empName)}</strong> (${m.lines} dòng)${m.partial?' <span style="color:var(--caramel)">⚠ khớp một phần</span>':''}${m.manual?' <span style="color:var(--text-dim)">(chọn tay)</span>':''}</div>`)}
       ${dupBlocks.length?`<div style="color:var(--red);margin-top:4px">⚠️ Nhiều khối cùng gắn vào một người — chọn lại người đúng:</div>`+
@@ -501,12 +512,12 @@ function mergeCurrentInto(target){
 function applyNotesText(text,fileName){
   notesText=text; notesFileName=fileName||'';
   noteRawLines=parseNotesText(text);
-  matchNotesToEmployees(); renderNotesReport(); markDirty();
+  matchNotesToEmployees(); renderNotesReport(); calculate(); markDirty();
 }
 
 function clearNotes(){
   notesText=''; notesFileName=''; noteRawLines=[]; noteBlocks=[]; noteOrphans=[];
-  matchNotesToEmployees(); renderNotesReport(); markDirty();
+  matchNotesToEmployees(); renderNotesReport(); calculate(); markDirty();
 }
 
 // Đọc text từ .txt/.md, hoặc rút text từ .docx (dùng JSZip đã có sẵn)
@@ -1065,6 +1076,18 @@ function calculate() {
       r.noteBonusAmt=(r.noteBonusAmt||0)+i.amount; i.onDay=true;
       r.ghuchu=(r.ghuchu?r.ghuchu+' · ':'')+'🎁 '+i.label;
     });
+    // Thưởng mỗi ca / mỗi ngày: nhân theo số ca của từng ngày rồi ghi thẳng vào ngày đó
+    const perShiftRules=[...(prof.perShift||[]),...(hourlyRate?[]:(globalRules.perShift||[]).filter(p=>p.role===role))];
+    perShiftRules.forEach(p=>{
+      let sum=0;
+      emp.processedRows.forEach(r=>{
+        if(!(r.shiftCount>0)||(p.dates&&!p.dates.includes(r.dateStr))) return;
+        const times=p.unit==='ca'?r.shiftCount:1, amount=p.amount*times;
+        r.noteBonusAmt=(r.noteBonusAmt||0)+amount; sum+=amount;
+        r.ghuchu=(r.ghuchu?r.ghuchu+' · ':'')+`🎁 Thưởng ${times} ${p.unit==='ca'?'ca':'ngày'} × ${fmtMoney(p.amount)}`;
+      });
+      if(sum) noteItems.push({kind:'thuong',label:p.label,amount:sum,date:null,onDay:true});
+    });
     const noteBonus=noteItems.filter(i=>i.kind==='thuong').reduce((t,i)=>t+i.amount,0);
     const noteDeduct=noteItems.filter(i=>i.kind==='tru').reduce((t,i)=>t+i.amount,0);      // số âm
     const advances=noteItems.filter(i=>i.kind==='ung'||i.kind==='no').reduce((t,i)=>t+i.amount,0); // số âm
@@ -1180,8 +1203,11 @@ function renderDetail() {
   const extra=[];
   if(s.trialPay) extra.push(`<span>Thử việc (${s.trialDays} ngày): <strong class="c-green">+${fmtMoney(s.trialPay)}</strong></span>`);
   if(s.meals) extra.push(`<span>Tiền ăn (${s.mealDays} ngày): <strong class="c-green">+${fmtMoney(s.meals)}</strong></span>`);
-  if(s.holidayBonus) extra.push(`<span>Thưởng lễ: <strong class="c-green">+${fmtMoney(s.holidayBonus)}</strong></span>`);
-  s.noteItems.forEach(i=>extra.push(`<span title="${escHtml(i.label)}">${escHtml(i.label.length>28?i.label.slice(0,28)+'…':i.label)}: <strong class="${i.amount<0?'c-red':'c-green'}">${i.amount<0?'-':'+'}${fmtMoney(Math.abs(i.amount))}</strong></span>`));
+  // Khoản đã nằm ở từng ngày thì gom một dòng kèm ngày; phần dưới chỉ còn khoản không có ngày
+  const bonusDays=emp.processedRows.filter(r=>getDayBonus(r)>0);
+  const dayBonusSum=bonusDays.reduce((t,r)=>t+getDayBonus(r),0);
+  const dayBonusText=bonusDays.length<=6?` (${bonusDays.map(r=>`${r.dateStr.slice(0,5)}: ${fmtMoney(getDayBonus(r))}`).join(' · ')})`:` (${bonusDays.length} ngày, xem cột Thưởng)`;
+  s.noteItems.filter(i=>!i.onDay).forEach(i=>extra.push(`<span title="${escHtml(i.label)}">${escHtml(i.label.length>28?i.label.slice(0,28)+'…':i.label)}: <strong class="${i.amount<0?'c-red':'c-green'}">${i.amount<0?'-':'+'}${fmtMoney(Math.abs(i.amount))}</strong></span>`));
   if(s.bhxh) extra.push(`<span>BHXH: <strong class="c-red">-${fmtMoney(s.bhxh)}</strong></span>`);
   if(s.totalLateFileMins) extra.push(`<span>Vô ca trễ (file bếp) ${s.totalLateFileMins}': <strong class="c-red">-${fmtMoney(s.totalLateFileDeduct)}</strong></span>`);
   const prof=empProfiles[emp.empName];
@@ -1195,7 +1221,7 @@ function renderDetail() {
         ${s.totalOTEarnings>0?`<span>OT: <strong class="c-green">+${fmtMoney(s.totalOTEarnings)}</strong></span>`:''}
         ${finalDeduct>0?`<span>Trừ trễ/sớm: <strong class="c-red">-${fmtMoney(finalDeduct)}</strong></span>`:''}
         <span>Phạt 3k: <strong class="c-red">${s.totalPenalty3k>0?'-'+fmtMoney(s.totalPenalty3k):'0'}</strong></span>
-        ${s.totalBonusExtra?`<span>Thưởng theo ngày: <strong class="c-green">+${fmtMoney(s.totalBonusExtra)}</strong></span>`:''}
+        ${dayBonusSum?`<span>Thưởng theo ngày: <strong class="c-green">+${fmtMoney(dayBonusSum)}</strong>${dayBonusText}</span>`:''}
         ${s.autoBonus200k>0?'<span class="c-green">🎉 Chuyên cần +200k</span>':''}
         ${extra.join('')}
       </div>
@@ -1232,7 +1258,7 @@ function renderDetail() {
     const chk=r.lateMins>0?`<input type="checkbox" onchange="toggleNoti('${escAttr(emp.empName)}','${r.dateStr}',this.checked)" ${r.excused?'checked':''}>`:` <span class="c-muted">—</span>`;
     const bval=bonusState[nk]||'';
     const autoBonus=getDayBonus(r)-(bonusState[nk]||0);   // thưởng app tự cộng, ngoài số nhập tay
-    const bInp=(r.vao||r.ra)?`<input type="number" class="bonus-inp" value="${bval}" placeholder="0" onchange="updateBonus('${escAttr(emp.empName)}','${r.dateStr}',this.value)">${autoBonus>0?`<div class="c-green" style="font-size:11px">+${fmtMoney(autoBonus)}</div>`:''}`:`<span class="c-muted">—</span>`;
+    const bInp=(r.vao||r.ra)?`${autoBonus>0?`<div class="c-green c-bold" style="margin-bottom:3px">+${fmtMoney(autoBonus)}</div>`:''}<input type="number" class="bonus-inp" value="${bval}" placeholder="${autoBonus>0?'cộng thêm':'0'}" title="${autoBonus>0?'Thưởng từ ghi chú đã cộng ở trên. Ô này để cộng thêm ngoài ghi chú':'Thưởng nhập tay cho ngày này'}" onchange="updateBonus('${escAttr(emp.empName)}','${r.dateStr}',this.value)">`:`<span class="c-muted">—</span>`;
     const brLbl=BRANCHES[r.branch]?.label||'—';
 
     // Editable clock-out if vao exists but no original ra
