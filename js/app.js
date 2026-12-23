@@ -62,10 +62,12 @@ let punchSwap = {};       // 'Tên|ngày' → true: lần chấm duy nhất là 
 let noteBlockMap = {};    // normVn(dòng tiêu đề ghi chú) → tên NV ('' = không phải NV)
 let noteNameMap = {};     // normVn(tên ngắn trong danh sách xin trễ) → tên NV
 let kitchenLateRaw = null, kitchenLateFileName = '';  // file phạt trễ của bếp (đã đọc thành bảng)
+let kitchenLateShiftTo = null;  // đầu kỳ lương mà kế toán đã đồng ý dời ngày của file phạt bếp sang
 let kitchenLateMap = {};  // tên trong file phạt trễ → tên NV
 let empProfiles = {};     // tên NV → kết quả NoteRules.parseEmployeeNote
 let globalRules = { salesOtDates:[], holidayDates:[], holidayTiers:[], holidayKitchen:0, perShift:[], lateList:[], unparsed:[] };
 let lateExcuse = {}, lateUnresolved = [];   // 'Tên|dd/mm/yyyy' → true; tên ngắn chưa gắn được
+let kitchenLateInfo = null;   // kỳ của file phạt bếp, phút chưa tính được
 let kitchenLate = {}, kitchenLateUnresolved = []; // tên NV → {ngày: phút}
 let noteDuplicates = []; // NV bị gắn ≥2 khối ghi chú
 let payPeriod = null;
@@ -115,6 +117,7 @@ function captureSnapshot() {
     kitchenLateRaw,
     kitchenLateFileName,
     kitchenLateMap,
+    kitchenLateShiftTo,
     wageIsMonthly: true,
   };
 }
@@ -134,7 +137,7 @@ function restoreSnapshot(snapshot={}) {
   clockInOverride=snapshot.clockInOverride||{};
   notesText=snapshot.notesText||''; notesFileName=snapshot.notesFileName||'';
   aliasMap=snapshot.aliasMap||{}; punchSwap=snapshot.punchSwap||{}; noteBlockMap=snapshot.noteBlockMap||{}; noteNameMap=snapshot.noteNameMap||{};
-  kitchenLateRaw=snapshot.kitchenLateRaw||null; kitchenLateFileName=snapshot.kitchenLateFileName||''; kitchenLateMap=snapshot.kitchenLateMap||{};
+  kitchenLateRaw=snapshot.kitchenLateRaw||null; kitchenLateFileName=snapshot.kitchenLateFileName||''; kitchenLateMap=snapshot.kitchenLateMap||{}; kitchenLateShiftTo=snapshot.kitchenLateShiftTo??null;
   noteRawLines=parseNotesText(notesText);
   updateAllZoneStatuses();
   const all=[...branchRaw.dong_da,...branchRaw.hung_vuong,...branchRaw.nui_thanh];
@@ -175,7 +178,7 @@ function resetWorkspace() {
   allEmployeesData=[];
   notificationState={}; bonusState={}; roleState={}; wageState={}; wageExpr={}; clockOutOverride={}; clockInOverride={};
   notesText=''; notesFileName=''; noteRawLines=[];
-  aliasMap={}; punchSwap={}; noteBlockMap={}; noteNameMap={}; kitchenLateRaw=null; kitchenLateFileName=''; kitchenLateMap={};
+  aliasMap={}; punchSwap={}; noteBlockMap={}; noteNameMap={}; kitchenLateRaw=null; kitchenLateFileName=''; kitchenLateMap={}; kitchenLateShiftTo=null;
   matchNotesToEmployees(); renderNotesReport();
   currentEmpIndex=0; overviewSort=null;
   document.getElementById('emp-selector').innerHTML='';
@@ -392,9 +395,14 @@ function resolveLateList(){
 
 // File phạt trễ của bếp: tên trong file → NV làm bếp
 function resolveKitchenLate(){
-  kitchenLate={}; kitchenLateUnresolved=[];
+  kitchenLate={}; kitchenLateUnresolved=[]; kitchenLateInfo=null;
   if(!kitchenLateRaw) return;
-  const table=NoteRules.parseKitchenLateSheet(kitchenLateRaw);
+  const file=NoteRules.parseKitchenLate(kitchenLateRaw);
+  const shift=NoteRules.kitchenLateShift(file.dates,payPeriod);
+  const shifted=shift!==0&&kitchenLateShiftTo===payPeriod.start;
+  const moved=shifted?NoteRules.shiftKitchenLate(file.table,shift,payPeriod):{table:file.table,lost:[]};
+  const table=moved.table;
+  kitchenLateInfo={dates:file.dates,unread:file.unread,lost:moved.lost,wrongPeriod:shift!==0&&!shifted,shifted,noPunch:[]};
   const emps=empRoleList();
   const kitchen=emps.filter(e=>e.role==='lam_banh');
   Object.keys(table).forEach(fileName=>{
@@ -407,7 +415,13 @@ function resolveKitchenLate(){
     if(emp) kitchenLate[emp]=Object.assign(kitchenLate[emp]||{},table[fileName]);
     else kitchenLateUnresolved.push({name:fileName,cands,mins:Object.values(table[fileName]).reduce((a,b)=>a+b,0)});
   });
+  // Phút trễ rơi vào ngày không có chấm công thì app không trừ: phải nói ra
+  if(!kitchenLateInfo.wrongPeriod) allEmployeesData.forEach(e=>{
+    const worked=new Set(e.rows.filter(r=>r.vao||r.ra).map(r=>r.dateStr));
+    Object.entries(kitchenLate[e.empName]||{}).forEach(([d,m])=>{ if(!worked.has(d)) kitchenLateInfo.noPunch.push(`${e.empName} ${d.slice(0,5)} (${m}')`); });
+  });
 }
+function setKitchenLateShift(on){ kitchenLateShiftTo=on&&payPeriod?payPeriod.start:null; matchNotesToEmployees(); renderNotesReport(); calculate(); markDirty(); }
 function setNoteBlockEmp(key,emp){ noteBlockMap[key]=emp; matchNotesToEmployees(); renderNotesReport(); calculate(); markDirty(); }
 function setNoteNameEmp(key,emp){ if(emp) noteNameMap[key]=emp; else delete noteNameMap[key]; matchNotesToEmployees(); renderNotesReport(); calculate(); markDirty(); }
 function setKitchenLateEmp(name,emp){ if(emp) kitchenLateMap[name]=emp; else delete kitchenLateMap[name]; matchNotesToEmployees(); renderNotesReport(); calculate(); markDirty(); }
@@ -476,7 +490,19 @@ function renderKitchenLateStatus(){
   if(!kitchenLateRaw){ box.innerHTML=''; return; }
   const kitchen=allEmployeesData.map(e=>e.empName).filter(n=>roleOf(n)==='lam_banh');
   const matched=Object.keys(kitchenLate).map(n=>`${escHtml(n)} ${Object.values(kitchenLate[n]).reduce((a,b)=>a+b,0)}'`);
-  box.innerHTML=`<div style="font-size:11px;color:var(--text-muted)">Đã gắn: ${matched.join(' · ')||'—'}</div>`+
+  const info=kitchenLateInfo||{dates:[],unread:[],lost:[],noPunch:[]};
+  const day=ms=>NoteRules.dateStrOfMs(ms), span=info.dates.length?`${day(info.dates[0])} → ${day(info.dates[info.dates.length-1])}`:'';
+  const cur=payPeriod?`${day(payPeriod.start)} → ${day(payPeriod.end)}`:'';
+  const line=(html,red)=>`<div style="font-size:11px;line-height:1.6${red?';color:var(--red)':''}">${html}</div>`;
+  const btn=(label,on)=>`<button class="exp-btn" style="font-size:11px" onclick="setKitchenLateShift(${on})">${label}</button>`;
+  const list=a=>a.map(escHtml).join(' · ');
+  let head=span?line(`Ngày ghi trong file: ${span}`):'';
+  if(info.wrongPeriod) head+=line(`🔴 Các ngày này không thuộc kỳ đang tính (${cur}) nên app <strong>chưa trừ phút nào</strong>. Nếu đây đúng là file của kỳ này, chỉ là dòng ngày chưa sửa, bấm: ${btn(`Tính theo kỳ ${cur}`,true)}`,true);
+  if(info.shifted) head+=line(`🟡 Đã dời ngày trong file sang kỳ ${cur} (cột đầu kỳ = ${day(payPeriod.start).slice(0,5)}). ${btn('Bỏ dời ngày',false)}`);
+  if(info.lost.length) head+=line(`🔴 Dời ngày thì các phút này rơi ra ngoài kỳ, chưa trừ: ${list(info.lost)}`,true);
+  if(info.unread.length) head+=line(`🔴 Chưa tính, cần kế toán xem: ${list(info.unread)}`,true);
+  if(info.noPunch.length) head+=line(`🟡 Có phút trễ nhưng ngày đó không chấm công nên chưa trừ: ${list(info.noPunch)}`);
+  box.innerHTML=head+`<div style="font-size:11px;color:var(--text-muted)">Đã gắn: ${matched.join(' · ')||'—'}</div>`+
     kitchenLateUnresolved.map(u=>`<div style="font-size:11px">⚠️ “${escHtml(u.name)}” (${u.mins}') → <select class="inp" style="padding:2px 4px;font-size:11px" onchange="setKitchenLateEmp('${escAttr(u.name)}',this.value)"><option value="">— chọn —</option>${(u.cands.length?u.cands:kitchen).map(n=>`<option value="${escHtml(n)}">${escHtml(n)}</option>`).join('')}</select></div>`).join('');
 }
 function setupKitchenZone(){
@@ -487,9 +513,9 @@ function setupKitchenZone(){
     reader.onload=e=>{
       try{
         const wb=XLSX.read(e.target.result,{type:'array',cellDates:false});
-        const raw=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:null});
+        const raw=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:null});
         if(!Object.keys(NoteRules.parseKitchenLateSheet(raw)).length) throw new Error('Không thấy bảng "tên NV / ngày / phút trễ" trong file');
-        kitchenLateRaw=raw; kitchenLateFileName=file.name;
+        kitchenLateRaw=raw; kitchenLateFileName=file.name; kitchenLateShiftTo=null;
         matchNotesToEmployees(); renderNotesReport(); if(allEmployeesData.length) calculate(); markDirty();
       }catch(err){ console.error(err); const st=document.getElementById('status-kitchen'); if(st) st.textContent='❌ '+err.message+(kitchenLateFileName?` · vẫn dùng ${kitchenLateFileName}`:''); }
       input.value='';
@@ -501,7 +527,7 @@ function setupKitchenZone(){
   zone.addEventListener('drop',e=>{e.preventDefault();zone.classList.remove('drag-over');if(e.dataTransfer.files[0]) handle(e.dataTransfer.files[0]);});
   input.addEventListener('change',()=>{ if(input.files[0]) handle(input.files[0]); });
 }
-function clearKitchenLate(){ kitchenLateRaw=null; kitchenLateFileName=''; matchNotesToEmployees(); renderNotesReport(); if(allEmployeesData.length) calculate(); markDirty(); }
+function clearKitchenLate(){ kitchenLateRaw=null; kitchenLateFileName=''; kitchenLateShiftTo=null; matchNotesToEmployees(); renderNotesReport(); if(allEmployeesData.length) calculate(); markDirty(); }
 
 // ── Gộp tên trùng (cùng một người chấm công dưới 2 tên ở 2 chi nhánh) ──
 function rawEmpNames(){
