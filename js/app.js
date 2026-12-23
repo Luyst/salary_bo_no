@@ -69,6 +69,7 @@ let lateExcuse = {}, lateUnresolved = [];   // 'Tên|dd/mm/yyyy' → true; tên 
 let kitchenLate = {}, kitchenLateUnresolved = []; // tên NV → {ngày: phút}
 let noteDuplicates = []; // NV bị gắn ≥2 khối ghi chú
 let payPeriod = null;
+let aiNotes = null;      // cách đọc ghi chú của Claude mà kế toán đã duyệt: {period, answer}; null = đọc theo cú pháp
 const KITCHEN_DEFAULT = { dong_da:[7*60,17*60], hung_vuong:[8*60,18*60], nui_thanh:[8*60,18*60] };
 let currentEmpIndex = 0;
 
@@ -113,6 +114,7 @@ function captureSnapshot() {
     kitchenLateRaw,
     kitchenLateFileName,
     kitchenLateMap,
+    aiNotes,
     wageIsMonthly: true,
   };
 }
@@ -133,6 +135,7 @@ function restoreSnapshot(snapshot={}) {
   notesText=snapshot.notesText||''; notesFileName=snapshot.notesFileName||'';
   aliasMap=snapshot.aliasMap||{}; punchSwap=snapshot.punchSwap||{}; noteBlockMap=snapshot.noteBlockMap||{}; noteNameMap=snapshot.noteNameMap||{};
   kitchenLateRaw=snapshot.kitchenLateRaw||null; kitchenLateFileName=snapshot.kitchenLateFileName||''; kitchenLateMap=snapshot.kitchenLateMap||{};
+  aiNotes=snapshot.aiNotes||null;
   noteRawLines=parseNotesText(notesText);
   updateAllZoneStatuses();
   const all=[...branchRaw.dong_da,...branchRaw.hung_vuong,...branchRaw.nui_thanh];
@@ -165,7 +168,7 @@ function resetWorkspace() {
   branchRaw={ dong_da:[], hung_vuong:[], nui_thanh:[] };
   allEmployeesData=[];
   notificationState={}; bonusState={}; roleState={}; wageState={}; wageExpr={}; clockOutOverride={}; clockInOverride={};
-  notesText=''; notesFileName=''; noteRawLines=[];
+  notesText=''; notesFileName=''; noteRawLines=[]; aiNotes=null; resetClaudePreview();
   aliasMap={}; punchSwap={}; noteBlockMap={}; noteNameMap={}; kitchenLateRaw=null; kitchenLateFileName=''; kitchenLateMap={};
   matchNotesToEmployees(); renderNotesReport();
   currentEmpIndex=0;
@@ -264,6 +267,12 @@ function matchEmpPrefix(line, emps){
   return {best,k:bestK,full:bestKey>=0&&bestKey%10===1};
 }
 
+// Kết quả Claude đọc chỉ đúng với kỳ lương lúc đọc; khác kỳ thì trở lại đọc theo cú pháp
+function activeAiNotes(){
+  if(!aiNotes||!payPeriod||aiNotes.period!==NoteAi.periodKey(payPeriod)) return null;
+  return NoteAi.convertAnswer(aiNotes.answer,notesText,payPeriod);
+}
+
 // Cắt khối + ghép vào nhân viên (chạy lại mỗi khi danh sách NV thay đổi)
 function matchNotesToEmployees(){
   empNoteLines={}; noteBlocks=[]; noteOrphans=[];
@@ -273,8 +282,11 @@ function matchNotesToEmployees(){
   // Word đôi khi nuốt dấu "-" (bullet tự động): nếu cả file không có dòng nào
   // bắt đầu bằng gạch đầu dòng thì coi dòng mở đầu bằng đúng tên NV là khối mới
   const hasDash=noteRawLines.some(l=>DASH.test(l));
+  payPeriod=NoteRules.periodFromDates(allEmployeesData.flatMap(e=>e.rows.map(r=>r.dateStr)));
+  const ai=activeAiNotes();
+  if(ai) noteBlocks=ai.people;
   let cur=null;
-  noteRawLines.forEach(line=>{
+  (ai?[]:noteRawLines).forEach(line=>{
     if(!line.trim()){ cur=null; return; }                // dòng trống = hết khối
     const m=line.match(DASH);
     let header=null;
@@ -294,23 +306,23 @@ function matchNotesToEmployees(){
     if(cur&&!NoteRules.isShopBonusLine(line)) cur.lines.push(line.trim()); else noteOrphans.push(line.trim());
   });
 
-  payPeriod=NoteRules.periodFromDates(allEmployeesData.flatMap(e=>e.rows.map(r=>r.dateStr)));
   const globalLines=[...noteOrphans];
   const blockCount={};
   noteBlocks.forEach(block=>{
-    const prof=NoteRules.parseEmployeeNote(block.lines,payPeriod);
-    block.isPerson=!!(prof.monthWage||prof.hourlyRate)&&!NoteRules.isShopRuleHeader(block.header);  // số trong "bán hàng mỗi ca 100.000" không phải lương
+    const prof=block.prof||NoteRules.parseEmployeeNote(block.lines,payPeriod);
+    block.isPerson=!!(prof.monthWage||prof.hourlyRate)&&(!!ai||!NoteRules.isShopRuleHeader(block.header));  // số trong "bán hàng mỗi ca 100.000" không phải lương
     block.key=normVn(block.header);
     block.manual=Object.prototype.hasOwnProperty.call(noteBlockMap,block.key);   // kế toán đã chọn tay
   });
   // Tự gắn các khối có lương, bỏ qua người đã được chọn tay
   const autoBlocks=noteBlocks.filter(b=>b.isPerson&&!b.manual);
   const pickedByHand=new Set(noteBlocks.filter(b=>b.manual).map(b=>noteBlockMap[b.key]));
-  const assigned=new Map(NoteRules.assignNoteBlocks(autoBlocks.map(b=>b.header),
+  const assigned=new Map(NoteRules.assignNoteBlocks(autoBlocks.map(b=>b.name||b.header),
     emps.map(e=>e.name).filter(n=>!pickedByHand.has(n))).map((r,i)=>[autoBlocks[i],r]));
   noteBlocks.forEach(block=>{
     const {isPerson,key}=block;
-    const shortName=block.header.split(/[0-9(]/)[0].trim()||block.header;
+    const title=block.name||block.header;           // Claude tách sẵn tên; đọc theo cú pháp thì tên ở đầu dòng
+    const shortName=title.split(/[0-9(]/)[0].trim()||title;
     let emp=null, partial=false;
     if(block.manual){
       emp=noteBlockMap[key]||null;
@@ -321,11 +333,11 @@ function matchNotesToEmployees(){
       if(r.cands.length){ noteMatchReport.ambiguous.push({noteName:shortName,header:block.header,cands:r.cands,key}); return; }
     } else {
       // Khối không có lương ("-Linh Nga xin nghỉ..."): chỉ nhận khi mở đầu bằng đủ họ tên
-      const r=matchEmpPrefix(block.header,emps);
-      if(r.full&&r.best.length===1&&(r.k>1||NoteRules.noteNameTokens(block.header).length===1)) emp=r.best[0].name;
+      const r=matchEmpPrefix(title,emps);
+      if(r.full&&r.best.length===1&&(r.k>1||NoteRules.noteNameTokens(title).length===1)) emp=r.best[0].name;
     }
     if(!emp){
-      if(isPerson) noteMatchReport.unmatched.push({noteName:shortName,header:block.header,key});
+      if(isPerson||ai) noteMatchReport.unmatched.push({noteName:shortName,header:block.header,key});
       else globalLines.push(...block.lines);         // quy tắc chung (thưởng lễ, ngày tính OT...)
       return;
     }
@@ -338,8 +350,8 @@ function matchNotesToEmployees(){
 
   // Hồ sơ từng người: lấy khối đầu tiên có lương (khối trùng sẽ được cảnh báo)
   empProfiles={};
-  noteBlocks.forEach(b=>{ if(b.emp&&!empProfiles[b.emp]) empProfiles[b.emp]=NoteRules.parseEmployeeNote(b.lines,payPeriod); });
-  globalRules=NoteRules.parseGlobalNote(globalLines,payPeriod);
+  noteBlocks.forEach(b=>{ if(b.emp&&!empProfiles[b.emp]) empProfiles[b.emp]=b.prof||NoteRules.parseEmployeeNote(b.lines,payPeriod); });
+  globalRules=ai?ai.shop:NoteRules.parseGlobalNote(globalLines,payPeriod);
   resolveLateList();
   resolveKitchenLate();
 }
@@ -391,6 +403,7 @@ function setAlias(from,to){
 }
 
 function renderNotesReport(){
+  renderClaudePanel();
   const el=document.getElementById('notes-report'); if(!el) return;
   const st=document.getElementById('status-notes');
   if(st) st.textContent=notesFileName
@@ -510,13 +523,14 @@ function mergeCurrentInto(target){
 }
 
 function applyNotesText(text,fileName){
-  notesText=text; notesFileName=fileName||'';
+  notesText=text; notesFileName=fileName||''; aiNotes=null; resetClaudePreview();
   noteRawLines=parseNotesText(text);
   matchNotesToEmployees(); renderNotesReport(); calculate(); markDirty();
+  if(claudeKey()&&allEmployeesData.length) readNotesWithClaude();     // có key thì Claude đọc luôn, kế toán duyệt sau
 }
 
 function clearNotes(){
-  notesText=''; notesFileName=''; noteRawLines=[]; noteBlocks=[]; noteOrphans=[];
+  notesText=''; notesFileName=''; noteRawLines=[]; noteBlocks=[]; noteOrphans=[]; aiNotes=null; resetClaudePreview();
   matchNotesToEmployees(); renderNotesReport(); calculate(); markDirty();
 }
 
@@ -609,6 +623,7 @@ function processFiles(files, branch) {
     const newNames = new Set(valid.map(v => v.empName.trim().toLowerCase()));
     branchRaw[branch] = branchRaw[branch].filter(e => !newNames.has(e.empName.trim().toLowerCase())).concat(valid);
     updateZoneStatus(branch, failed);
+    resetClaudePreview();                            // chấm công đổi thì phần chênh lệch đang chờ duyệt không còn đúng
     document.getElementById('file-'+BR_KEY[branch]).value='';
     rebuildAndCalculate(currentEmpIndex);
     markDirty();
@@ -1941,4 +1956,5 @@ async function exportAllInOne() {
 }
 
 // Chạy cuối file: khôi phục dữ liệu đã lưu sẽ tính lương ngay, nên mọi hằng số phải được khai báo xong
+renderClaudePanel();
 initLocal();

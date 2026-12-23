@@ -179,6 +179,7 @@
       </div>
     </div>
     <input type="file" id="file-notes" accept=".txt,.md,.markdown,.docx,.text">
+    <div id="claude-panel" style="margin:10px 0;padding:12px 14px;background:var(--surface2);border:1px solid var(--border);border-radius:8px"></div>
     <div class="db-row" style="align-items:stretch;margin-top:10px">
       <div class="drop-zone" id="drop-kitchen" style="flex:1;min-width:220px" onclick="document.getElementById('file-kitchen').click()">
         <div class="icon">⏰</div><strong style="font-size:11px">File phạt trễ của bếp</strong><br>.xlsx (phút vô ca trễ, trừ ×2 lương giờ)
@@ -276,7 +277,9 @@
 </div>
 
 <script src="js/note-rules.js"></script>
+<script src="js/note-ai.js"></script>
 <script src="js/shift-rules.js"></script>
+<script src="js/claude-note.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
