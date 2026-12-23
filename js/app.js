@@ -184,6 +184,7 @@ function resetWorkspace() {
   document.getElementById('overview-panel').style.display='none';
   document.getElementById('empty-note').style.display='block';
   Object.values(BR_KEY).forEach(k=>{ document.getElementById('file-'+k).value=''; });
+  document.getElementById('status-all').textContent='';
   updateAllZoneStatuses();
   setSaveStatus('Đã xóa — bắt đầu phiên mới');
 }
@@ -590,11 +591,70 @@ function setupZone(zoneId, inputId, branch) {
 setupZone('drop-dd','file-dd','dong_da');
 setupZone('drop-hv','file-hv','hung_vuong');
 setupZone('drop-nt','file-nt','nui_thanh');
+setupAllBranchesZone();
 setupNotesZone();
 setupKitchenZone();
 
+// ═══ TẢI CẢ 3 CHI NHÁNH ═══════════════════════════════
+// Đọc hết file trong một mục kéo thả (file hoặc thư mục, kể cả thư mục con) → [{path,file}]
+async function readDroppedEntry(entry) {
+  if (entry.isFile) {
+    const file = await new Promise((ok,fail) => entry.file(ok,fail));
+    return [{path:entry.fullPath.replace(/^\//,''), file}];
+  }
+  const reader = entry.createReader(), children = [];
+  // readEntries trả từng đợt (Chrome tối đa 100), gọi tới khi rỗng
+  for (;;) {
+    const batch = await new Promise((ok,fail) => reader.readEntries(ok,fail));
+    if (!batch.length) break;
+    children.push(...batch);
+  }
+  return (await Promise.all(children.map(readDroppedEntry))).flat();
+}
+function setupAllBranchesZone() {
+  const zone = document.getElementById('drop-all');
+  const input = document.getElementById('file-all');
+  const status = document.getElementById('status-all');
+  let busy = false;
+  const load = async getItems => {
+    if (busy) return;
+    busy = true;
+    status.textContent = 'Đang đọc…';
+    try { status.textContent = await processAllBranches(await getItems); }
+    catch (err) { console.error(err); status.textContent = `⚠ Không đọc được thư mục: ${err.message}`; }
+    finally { busy = false; input.value = ''; }
+  };
+  zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('drag-over'); });
+  zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
+  zone.addEventListener('drop', e => {
+    e.preventDefault(); zone.classList.remove('drag-over');
+    // Phải lấy entry ngay trong sự kiện drop, sau đó trình duyệt xoá danh sách
+    const entries = Array.from(e.dataTransfer.items).map(i => i.webkitGetAsEntry()).filter(Boolean);
+    if (entries.length) load(Promise.all(entries.map(readDroppedEntry)).then(lists => lists.flat()));
+  });
+  input.addEventListener('change', () => {
+    if (input.files.length) load(Array.from(input.files, file => ({path:file.webkitRelativePath||file.name, file})));
+  });
+}
+async function processAllBranches(items) {
+  const {groups, unknown} = BranchFolder.groupByBranch(items);
+  const done = [], missing = [];
+  for (const branch of Object.keys(BRANCHES)) {
+    const label = BRANCHES[branch].label;
+    if (!groups[branch].length) { missing.push(label); continue; }
+    const failed = await processFiles(groups[branch], branch);
+    done.push(`${label} ${groups[branch].length-failed.length}/${groups[branch].length} file`);
+  }
+  const parts = [];
+  if (done.length) parts.push(`✓ Đã đọc: ${done.join(', ')}`);
+  if (missing.length) parts.push(`⚠ Không thấy file Excel của: ${missing.join(', ')}`);
+  if (unknown.length) parts.push(`⚠ Bỏ qua ${unknown.length} file không nằm trong thư mục chi nhánh: ${unknown.slice(0,5).join(', ')}${unknown.length>5?'…':''}`);
+  return parts.join(' · ');
+}
+
 // ═══ PROCESS FILES ════════════════════════════════════
 function processFiles(files, branch) {
+  // Trả về Promise, xong khi dữ liệu chi nhánh này đã vào bảng
   const promises = Array.from(files).map(file => new Promise(resolve => {
     const reader = new FileReader();
     reader.onerror = () => resolve({name:file.name, parsed:null});
@@ -611,7 +671,7 @@ function processFiles(files, branch) {
     };
     reader.readAsArrayBuffer(file);
   }));
-  Promise.all(promises).then(results => {
+  return Promise.all(promises).then(results => {
     const valid = results.filter(r => r.parsed).map(r => { r.parsed.branch = branch; return r.parsed; });
     const failed = results.filter(r => !r.parsed).map(r => r.name);
     // Cộng dồn vào dữ liệu đang có: file mới của cùng nhân viên thay bản cũ, NV khác giữ nguyên
@@ -621,6 +681,7 @@ function processFiles(files, branch) {
     document.getElementById('file-'+BR_KEY[branch]).value='';
     rebuildAndCalculate(currentEmpIndex);
     markDirty();
+    return failed;
   });
 }
 
