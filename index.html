@@ -216,6 +216,7 @@
   <!-- RESULTS -->
   <div id="results">
     <div class="panel" id="wage-missing" style="display:none;border-color:var(--red);font-size:12px;line-height:1.7"></div>
+    <div class="panel" id="advance-lost" style="display:none;font-size:12px;line-height:1.7"></div>
     <!-- OVERVIEW TABLE -->
     <div class="panel" id="overview-panel" style="display:none">
       <div class="panel-title">📊 Tổng Hợp Tất Cả Nhân Viên <span style="font-size:10px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--text-muted)">— bấm tiêu đề cột để sắp xếp, bấm lại để đảo chiều; file xuất ra theo đúng thứ tự này</span></div>
@@ -224,7 +225,7 @@
           <thead id="overview-head"><tr>
             <th data-sort="stt" title="Về thứ tự ban đầu">#</th><th data-sort="name">Nhân viên</th><th data-sort="role">Loại NV</th><th data-sort="branch">Nơi làm</th>
             <th data-sort="month">Lương tháng</th><th data-sort="hour">Lương/giờ</th><th data-sort="days">Ngày làm</th><th data-sort="shifts">Tổng ca</th>
-            <th data-sort="violations">Vi phạm</th><th data-sort="base">Lương gốc</th><th data-sort="deduct" style="color:var(--red)">Trừ trễ/sớm</th><th data-sort="penalty">Phạt 3k</th>
+            <th data-sort="violations">Vi phạm</th><th data-sort="base">Lương gốc</th><th data-sort="deduct" style="color:var(--red)">Trừ trễ/sớm</th><th data-sort="penalty">Phạt 3k</th><th data-sort="advance" style="color:var(--red)">Ứng</th>
             <th data-sort="bonus" style="color:var(--green)">Thưởng</th><th data-sort="gross">Thực nhận</th><th data-sort="conf" title="Điểm tin cậy: 🟢 ≥90 khỏi xem, 🟡 70–89 nên xem ngày vàng, 🔴 dưới 70 phải xem ngày đỏ">Tin cậy</th><th data-sort="note">Ghi chú</th>
           </tr></thead>
           <tbody id="overview-body"></tbody>
