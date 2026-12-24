@@ -109,3 +109,16 @@ test('ứng ghi trong danh sách theo ngày thì báo, không tính là xin tr�
   const r=g('Ngày 9/11: Truyền ứng 500k, My xin đi trễ');
   assert.deepEqual(r.lateList.map(x=>x.name),['My']); assert.deepEqual(r.advLost,['Ngày 9/11: Truyền ứng 500k']);
 });
+// ── Từng dòng ghi chú và việc app làm ──
+test('mỗi dòng ghi chú đều nói rõ app làm gì',()=>{
+  const p=N.parseEmployeeNote(['VIÊN 7000+750(7h-17h)(7/8 làm)','giữ 500k, sau 17h x1, sau 18h x2','trừ 512k BHXH','đã ứng 500k(4/11)','ứng 300k(24/11)','thưởng 50k(24/12)','mượn 5000k trả hàng tháng 1000k','đã trả 1000k(25/9)','hôm nay trời đẹp'],P);
+  const t=p.trace.map(x=>x.does.map(d=>d.lv+':'+d.does));
+  assert.equal(p.trace.length,9);
+  assert.ok(t[0].includes('ok:Lương tháng 7.000.000đ')&&t[0].includes('ok:Giờ làm 7h đến 17h')&&t[0].some(x=>/^info:.*7\/8 làm/.test(x)));
+  assert.equal(t[1].length,3);
+  assert.deepEqual(t[2],['ok:Trừ BHXH 512.000đ']);
+  assert.deepEqual(t[3],['ok:Trừ ứng lương 500.000đ (ngày 4/11)']);
+  assert.match(t[4][0],/^warn:.*không trừ/); assert.match(t[5][0],/^warn:/);
+  assert.deepEqual(t[6],['ok:Trừ nợ tháng này 1.000.000đ (mượn 5.000.000đ, trước kỳ này đã trả 1.000.000đ)']);
+  assert.match(t[7][0],/^info:Đã trả nợ/); assert.match(t[8][0],/^bad:.*không hiểu/);
+});

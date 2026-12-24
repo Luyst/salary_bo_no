@@ -481,6 +481,8 @@ function renderNotesReport(){
     : '';
   renderKitchenLateStatus();
   if(!noteRawLines.length&&!noteBlocks.length){ el.className='db-empty'; el.textContent='Chưa có ghi chú nào'; return; }
+  // Vẽ lại bảng thì giữ nguyên những người đang mở xem
+  const opened=new Set([...el.querySelectorAll('details[open]')].map(d=>d.dataset.key));
   const r=noteMatchReport;
   const names=allEmployeesData.map(e=>e.empName);
   const opt=(sel,list=names)=>`<option value="">— chọn —</option>`+list.map(n=>`<option value="${escHtml(n)}" ${n===sel?'selected':''}>${escHtml(n)}</option>`).join('');
@@ -511,7 +513,7 @@ function renderNotesReport(){
       ${perShiftNoDate?`<div style="color:var(--red)">⚠️ Thưởng mỗi ca không ghi ngày nên đang cộng cho mọi ca trong kỳ. Nếu chỉ áp dụng vài ngày, ghi thêm ngày, ví dụ “Ngày 19-20/11 bán hàng mỗi ca được 100.000”</div>`:''}
       ${perShiftTwice?`<div style="color:var(--red)">⚠️ Cùng ngày lễ có cả mức theo số ca và mức mỗi ca, app đang cộng cả hai. Hãy bỏ bớt một dòng nếu ghi trùng</div>`:''}
       <div style="color:var(--green)">✅ Đã gắn: ${r.matched.length}</div>
-      ${li(r.matched,m=>`<div style="padding-left:12px;color:var(--text-muted)">• ${escHtml(m.noteName)} → <strong style="color:var(--text)">${escHtml(m.empName)}</strong> (${m.lines} dòng)${m.partial?' <span style="color:var(--caramel)">⚠ khớp một phần</span>':''}${m.manual?' <span style="color:var(--text-dim)">(chọn tay)</span>':''}</div>`)}
+      ${r.matched.map(matchedNoteHtml).join('')}
       ${dupBlocks.length?`<div style="color:var(--red);margin-top:4px">⚠️ Nhiều khối cùng gắn vào một người — chọn lại người đúng:</div>`+
         li(dupBlocks,b=>`<div style="padding-left:12px">• ${escHtml(b.header)} → ${pick('setNoteBlockEmp',b.key,b.emp)}</div>`):''}
       ${r.ambiguous.length?`<div style="color:var(--caramel);margin-top:4px">⚠️ Trùng tên, chọn đúng người (chưa chọn thì sheet để trống ghi chú): ${r.ambiguous.length}</div>`:''}
@@ -523,14 +525,38 @@ function renderNotesReport(){
       ${advanceLostHtml()}
       ${g.unparsed.length?`<div style="color:var(--text-dim);margin-top:4px">ℹ️ Dòng chung chưa hiểu: ${g.unparsed.map(escHtml).join(' · ')}</div>`:''}
     </div>`;
+  el.querySelectorAll('details').forEach(d=>{ d.open=opened.has(d.dataset.key); });
+}
+
+// Một người đã gắn ghi chú: bình thường gọn một dòng, bấm vào thì sổ ra từng dòng và việc app làm với dòng đó
+const NOTE_LV={ok:['✅','var(--text)'],info:['ℹ️','var(--text-muted)'],warn:['⚠️','var(--caramel)'],bad:['❌','var(--red)']};
+function noteEffects(emp){
+  const kitchen=roleOf(emp)==='lam_banh';
+  return (empProfiles[emp]?.trace||[]).map(t=>({line:t.line,does:t.does.length
+    ?t.does.map(d=>d.kitchenOnly&&!kitchen?{...d,lv:'info',does:'Cách tính tăng ca này chỉ dùng cho bếp, không áp dụng'}:d)
+    :[{lv:'bad',does:'App không dùng dòng này'}]}));
+}
+function matchedNoteHtml(m,i,all){
+  const first=all.findIndex(x=>x.empName===m.empName)===i;
+  const lines=first?noteEffects(m.empName):[];
+  const count=lv=>lines.filter(l=>l.does.some(d=>d.lv===lv)).length, bad=count('bad'), warn=count('warn');
+  const title=`${escHtml(m.noteName)} → <strong style="color:var(--text)">${escHtml(m.empName)}</strong> (${first?lines.length:m.lines} dòng)`+
+    `${m.partial?' <span style="color:var(--caramel)">⚠ khớp một phần</span>':''}${m.manual?' <span style="color:var(--text-dim)">(chọn tay)</span>':''}`+
+    `${first&&!bad&&!warn?' <span style="color:var(--green)">✅ đọc đủ</span>':''}${bad?` <strong style="color:var(--red)">❌ ${bad} dòng chưa tính</strong>`:''}${warn?` <span style="color:var(--caramel)">⚠️ ${warn} dòng ngoài kỳ</span>`:''}`;
+  if(!first) return `<div style="padding-left:12px;color:var(--text-muted)">• ${title}: ${noteDuplicates.includes(m.empName)?'người này có hai khối lương, app chỉ tính một khối':'đã gộp vào khối của người này ở trên'}</div>`;
+  return `<details data-key="${escHtml(m.empName)}" style="padding-left:12px;color:var(--text-muted)"><summary style="cursor:pointer">${title}</summary>
+    <div style="margin:2px 0 8px 14px;border-left:2px solid var(--border);padding-left:10px">${lines.map(l=>`<div style="margin:3px 0"><div style="color:var(--text)">${escHtml(l.line)}</div>${
+      l.does.map(d=>`<div style="padding-left:12px;color:${NOTE_LV[d.lv][1]}">${NOTE_LV[d.lv][0]} ${escHtml(d.does)}</div>`).join('')}</div>`).join('')}</div></details>`;
 }
 
 // Mọi dòng ứng/mượn có trong ghi chú mà app chưa trừ, kèm lý do, để không dòng nào bị bỏ qua lặng lẽ
 function advanceLostHtml(){
   const block=(list,color,title)=>list.length?`<div style="color:${color};margin-top:4px"><strong>${title}</strong></div>`+
     list.map(a=>`<div style="padding-left:12px;color:${color}">• ${a.who?`<strong>${escHtml(a.who)}</strong>: `:''}“${escHtml(a.line)}” (${escHtml(a.why)})</div>`).join(''):'';
+  const unread=Object.keys(empProfiles).flatMap(emp=>noteEffects(emp).filter(l=>l.does.some(d=>d.lv==='bad'&&!d.adv)).map(l=>({who:emp,line:l.line,why:'bấm tên người này ở “Kết quả gắn ghi chú” để xem chi tiết'})));
   const red=advanceLost.filter(a=>!a.outside), out=advanceLost.filter(a=>a.outside);
-  return block(red,'var(--red)',`🔴 ${red.length} dòng ứng lương chưa trừ, cần xem lại:`)+block(out,'var(--caramel)',`⚠️ ${out.length} dòng ứng không trừ vì ngoài kỳ lương này:`);
+  return block(red,'var(--red)',`🔴 ${red.length} dòng ứng lương chưa trừ, cần xem lại:`)+block(out,'var(--caramel)',`⚠️ ${out.length} dòng ứng không trừ vì ngoài kỳ lương này:`)+
+    block(unread,'var(--red)',`❌ ${unread.length} dòng ghi chú app không hiểu, chưa tính gì:`);
 }
 
 // ── File phạt trễ của bếp ──
@@ -1375,7 +1401,7 @@ function renderOverview() {
   }).join('');
   renderWageMissing();
   const adv=document.getElementById('advance-lost');
-  if(adv){ adv.innerHTML=advanceLostHtml(); adv.style.display=advanceLost.length?'block':'none'; }
+  if(adv){ adv.innerHTML=advanceLostHtml(); adv.style.display=adv.innerHTML?'block':'none'; }
 }
 
 // Báo rõ ai chưa có lương trong ghi chú để không lọt số tạm tính vào bảng lương
