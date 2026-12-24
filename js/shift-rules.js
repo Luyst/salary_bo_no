@@ -31,7 +31,29 @@ function nuiThanhAfternoonShift(shift, vaoMin, raMin, {sessions=[],otDay=false}=
   return { name:'Ca 2 (đủ 5 tiếng)', start:vaoMin, end, grace:3 };
 }
 
-const api={nuiThanhAfternoonShift};
+// Công thức Excel chọn ca cho ngày bán hàng quên chấm công: kế toán gõ giờ còn thiếu vào file
+// là ra ca. Phải cho cùng kết quả với detectShift + nuiThanhAfternoonShift (tests/shift-formula.test.js).
+// Kết quả: số phút từ 0h (start, end) và số ca (count), chưa kèm điều kiện đã đủ hai giờ.
+function salesShiftFormulas(vIn, vOut, {branch='',otDay=false}={}){
+  const V=`ROUND(${vIn}*1440,3)`, O=`ROUND(${vOut}*1440,3)`;
+  // Ngày thường, ca 1 về từ 15h tính 2 ca rồi trừ về sớm; ngày tính tăng ca thì phải tới 17h30
+  const two=otDay?1050:900;
+  const split=`AND(${V}>=930,${V}<990,${O}<1305)`;
+  let start=`IF(${V}<690,480,IF(${V}<930,IF(AND(${O}>=1260,${V}>=870),1020,780),IF(${split},960,1020)))`;
+  let end=`IF(${V}<690,IF(${O}>=1260,1320,IF(${O}>=${two},1080,780)),IF(${V}<930,IF(${O}>=1260,1320,1080),IF(${split},1260,1320)))`;
+  const count=`IF(${V}<690,IF(${O}>=1260,3,IF(${O}>=${two},2,1)),IF(AND(${V}<870,${O}>=1260),2,1))`;
+  if(branch==='nui_thanh'){
+    const ntSplit=`OR(${split},AND(${V}>=${SPLIT_IN_FROM},${V}<=${SPLIT_IN_TO},${O}>=${SPLIT_OUT_FROM},${O}<${SPLIT_OUT_BEFORE}))`;
+    if(otDay){ start=`IF(${ntSplit},960,${start})`; end=`IF(${ntSplit},1260,${end})`; }
+    else {
+      const flex=`OR(${ntSplit},AND(${V}>=690,${V}<930,${O}<1260,OR(${V}>780,${O}<1080),ROUND(${O}-${V},0)>=${FULL_WORK}))`;
+      start=`IF(${flex},${V},${start})`; end=`IF(${flex},${V}+${FULL_WORK},${end})`;
+    }
+  }
+  return {start,end,count};
+}
+
+const api={nuiThanhAfternoonShift,salesShiftFormulas};
 if(typeof module!=='undefined'&&module.exports) module.exports=api;
 root.ShiftRules=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

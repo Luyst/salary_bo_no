@@ -1247,7 +1247,7 @@ function calculate() {
           if(!isBep&&otEarnings>0&&wageMin>0&&otEarnings/wageMin>=120) checks.push({lv:'vang',msg:'Tăng ca '+Math.round(otEarnings/wageMin)+' phút'});
         }
       }
-      emp.processedRows.push({...row,vao:punchVao,ra:punchRa,swapped:doSwap,vaoEffective:vao,raEffective:ra,workedMins,lateMins,lateFromStart,diffFromEnd,baseWage,pLate3k,bonusAmt,otEarnings,lateDeductMoney,earlyDeductMoney,lateFileMins,lateFileDeduct:lateFileMins?lateFileDeduct:0,excused,shiftCount,statusBadge,statusLabel,shiftName,ghuchu,expectedSalaryWage,shiftStart,shiftEnd,shiftGrace,otMode,checks});
+      emp.processedRows.push({...row,vao:punchVao,ra:punchRa,swapped:doSwap,vaoEffective:vao,raEffective:ra,workedMins,lateMins,lateFromStart,diffFromEnd,baseWage,pLate3k,bonusAmt,otEarnings,lateDeductMoney,earlyDeductMoney,lateFileMins,lateFileDeduct:lateFileMins?lateFileDeduct:0,excused,shiftCount,statusBadge,statusLabel,shiftName,ghuchu,expectedSalaryWage,shiftStart,shiftEnd,shiftGrace,otMode,isOtDay,checks});
     });
 
     const totalEarlyDeduct=emp.processedRows.reduce((t,r)=>t+getEarlyDeduct(r),0);
@@ -1879,7 +1879,15 @@ function buildReportSheet(emp) {
     const fEarly=`${C('Về sớm (phút)')}${rr}`;
     const fNoti=`${C('Báo trước')}${rr}`;
     const hasShift=r.shiftStart!=null && (r.vaoEffective||r.vao) && (r.raEffective||r.ra);
-    const canDeduct=hasShift&&!s.hourlyRate;          // NV theo giờ trả đúng phút làm, không trừ/phạt
+    // Ngày quên chấm vào/ra: vẫn đặt đủ công thức (đang ra 0), kế toán gõ giờ còn thiếu là tự tính.
+    // NV theo giờ thì lương gốc là số cố định nên không áp dụng.
+    const fillIn=!hasShift&&!s.hourlyRate;
+    const canDeduct=(hasShift||fillIn)&&!s.hourlyRate;   // NV theo giờ trả đúng phút làm, không trừ/phạt
+    const whenFull=(f,empty='0')=>fillIn?`IF(COUNT(${vIn},${vOut})<2,${empty},${f})`:f;
+    const kShift=fillIn&&isBep?kitchenShift(empProfiles[emp.empName],r.branch||'dong_da'):null;
+    const sShift=fillIn&&!isBep?ShiftRules.salesShiftFormulas(vIn,vOut,{branch:r.branch,otDay:r.isOtDay}):null;
+    const shiftCell=f=>{ const c=minToTimeCell(null,{color:XL.muted}); c.f=whenFull(`(${f})/1440`,'"—"'); c.z='h:mm'; return c; };
+    const otMode=!fillIn?r.otMode:isBep?(empProfiles[emp.empName]?.otX2===false?'bep1':'bep'):(r.isOtDay?'bh_le':'none');
     const grace=r.shiftGrace??3;
 
     const earlyMins=r.diffFromEnd<0?Math.abs(r.diffFromEnd):0;
@@ -1889,13 +1897,14 @@ function buildReportSheet(emp) {
     const lateOut=`MAX(0,ROUND((${vOut}-${cE})*1440,0))`;
     const earlyIn=`MAX(0,ROUND((${cS}-${vIn})*1440,0))`;
     let otFormula='0';
-    if(hasShift){
-      if(r.otMode==='bep')          otFormula=`=MIN(${lateOut},60)+MAX(0,${lateOut}-60)*2`;
-      else if(r.otMode==='bep1')    otFormula=`=${lateOut}`;
-      else if(r.otMode==='bh_le')   otFormula=`=${lateOut}+${earlyIn}`;
+    if(hasShift||fillIn){
+      if(otMode==='bep')          otFormula=whenFull(`MIN(${lateOut},60)+MAX(0,${lateOut}-60)*2`);
+      else if(otMode==='bep1')    otFormula=whenFull(lateOut);
+      else if(otMode==='bh_le')   otFormula=whenFull(`${lateOut}+${earlyIn}`);
     }
 
     const zero=()=>xlCell(0,{fmt:NUM_CLR});
+    const fillNoti=()=>{ const c=labelCell('—'); c.f=`IF(${fPen}<0,"${r.excused?'Có':'Không'}","—")`; return c; };
     const noIn=!(r.vaoEffective||r.vao), noOut=!(r.raEffective||r.ra);   // quên chấm công: tô cho dễ thấy
     const cells={
       'Ngày':xlCell(r.dateStr),
@@ -1903,22 +1912,22 @@ function buildReportSheet(emp) {
       'Chi nhánh':xlCell(BRANCHES[r.branch]?.label||''),
       'Giờ Vào':timeCell(r.vaoEffective||r.vao,noIn?CHECK:{}),
       'Giờ Ra':timeCell(r.raEffective||r.ra,noOut?CHECK:{}),
-      'Số ca':xlCell(r.shiftCount||0,{fmt:SHIFT_FMT}),
-      'Ca bắt đầu':minToTimeCell(r.shiftStart,{color:XL.muted}),
-      'Ca kết thúc':minToTimeCell(r.shiftEnd,{color:XL.muted}),
+      'Số ca':sShift?fCell(whenFull(sShift.count),r.shiftCount||0,{fmt:SHIFT_FMT}):xlCell(r.shiftCount||0,{fmt:SHIFT_FMT}),
+      'Ca bắt đầu':sShift?shiftCell(sShift.start):minToTimeCell(kShift?kShift.start:r.shiftStart,{color:XL.muted}),
+      'Ca kết thúc':sShift?shiftCell(sShift.end):minToTimeCell(kShift?kShift.end:r.shiftEnd,{color:XL.muted}),
       // Trễ = -(Giờ Vào − Ca bắt đầu), quy ra phút
-      'Trễ (phút)':hasShift
-        ? fCell(`=-MAX(0,ROUND((${vIn}-${cS})*1440,0))`,-(r.lateFromStart||0),{fmt:NUM_CLR})
+      'Trễ (phút)':hasShift||fillIn
+        ? fCell(whenFull(`-MAX(0,ROUND((${vIn}-${cS})*1440,0))`),-(r.lateFromStart||0),{fmt:NUM_CLR})
         : zero(),
       // Phút phạt = phần trễ vượt quá thời gian miễn trừ, tối đa 60 phút
       'Phút phạt':canDeduct
         ? fCell(`=-MIN(60,MAX(0,-${fLate}-${grace}))`,-(r.lateMins||0),{fmt:NUM_CLR})
         : zero(),
-      'Về sớm (phút)':hasShift
-        ? fCell(`=-MAX(0,ROUND((${cE}-${vOut})*1440,0))`,-earlyMins,{fmt:NUM_CLR})
+      'Về sớm (phút)':hasShift||fillIn
+        ? fCell(whenFull(`-MAX(0,ROUND((${cE}-${vOut})*1440,0))`),-earlyMins,{fmt:NUM_CLR})
         : zero(),
       'OT (phút)':otFormula==='0'?zero():fCell(otFormula,otMins,{fmt:NUM_CLR}),
-      'Báo trước':r.lateMins>0?(r.excused?boldCell('Có'):xlCell('Không')):labelCell('—'),
+      'Báo trước':fillIn?fillNoti():r.lateMins>0?(r.excused?boldCell('Có'):xlCell('Không')):labelCell('—'),
       'Thưởng (₫)':getDayBonus(r)>0?xlCell(Math.round(getDayBonus(r)),{color:XL.green,fmt:NUM_CLR}):zero(),
       // Trừ trễ = số phút trễ × lương/giờ ÷ 60
       'Trừ trễ (₫)':canDeduct
