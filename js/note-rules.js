@@ -26,7 +26,18 @@ function moneyOf(numStr, unit){
 const MONEY_RE='(\\d+(?:[.,]\\d+)?)\\s*(k|tri[eệ]u|triuk|tr)\\b';
 // Số tiền đầu tiên trong dòng, hiểu cả cách viết đủ số: 100k · 100.000 · 100,000đ · 100000 · 100 nghìn
 const FULL_MONEY_RE=/(?<![\d.,\/])(?:(\d{1,3}(?:[.,]\d{3})+|\d{5,8})(?![\d\/]|[.,]\d|\s*(?:k|tr)(?!\p{L}))|(\d+)\s*(?:ngh[iì]n|ng[aà]n)(?!\p{L}))/iu;
-function moneyMatch(line){
+// Các cách viết tiền khác đưa về dạng app đọc được:
+// "1tr5" · "1tr500" · "1 triệu rưỡi" → 1.5tr · "1,5tr" → 1.5tr · "2 củ" → 2tr · "1.500k" → 1500k
+function canonMoney(text){
+  return String(text)
+    .replace(/(?<![\d.,\/])(\d+)\s*(?:triệu|trieu|triuk|tr|củ)\s*rưỡi(?!\p{L})/giu,'$1.5tr')
+    .replace(/(?<![\d.,\/])(\d+)\s*(?:triệu|trieu|triuk|tr|củ)\s*(\d{1,3})(?:k(?!\p{L})|(?![\d\/.,\-]|\s*(?:k|tr|h|x|ca)))/giu,(m,a,b)=>/k$/i.test(m)&&b.length<3?m:`${a}.${b}tr`)
+    .replace(/(?<![\d.,\/])(\d+(?:[.,]\d+)?)\s*củ(?!\p{L})/giu,'$1tr')
+    .replace(/(?<![\d.,\/])(\d{1,2}),(\d{1,2})(?=\s*(?:triệu|trieu|tr)(?!\p{L}))/giu,'$1.$2')
+    .replace(/(?<![\d.,\/])(\d{1,3})[.,](\d{3})(?=\s*k(?!\p{L}))/giu,'$1$2');
+}
+function moneyMatch(text){
+  const line=canonMoney(text);
   const a=String(line).match(new RegExp(MONEY_RE,'i')), b=String(line).match(FULL_MONEY_RE);
   const short=a&&{index:a.index,amount:moneyOf(a[1],a[2])};
   const full=b&&{index:b.index,amount:b[1]?+b[1].replace(/[.,]/g,''):+b[2]*1000};
@@ -116,6 +127,69 @@ function isShopRuleHeader(line){
 }
 function isHolidayHeader(line){ return /\bthuong le\b/.test(normVn(line))&&datesIn(line).length>0&&!moneyMatch(line); }
 
+// ── Ứng lương ──
+// Ghi trống số ("ứng 1000") hiểu là nghìn, giống lương và cọc trong ghi chú ("3500", "giữ 500")
+function bareToK(text){ return canonMoney(text).replace(/(?<![\d.,\/])(\d{3,4})(?![\d\/]|[.,]\d|\s*(?:k|tr|h|p|phút|ca|ngh|ng[aà]n)(?!\p{L})|\s*(?:triệu|trieu|triuk|nghìn))/giu,'$1k'); }
+function withoutDates(text){ return String(text).replace(/\d{1,2}\/\d{1,2}(?:\/\d{2,4})?/g,' '); }
+function tidyAdvance(text){
+  return bareToK(String(text).normalize('NFC')
+    .replace(/(ứng|(?<!\p{L})ung)(?=\d)/giu,'$1 ')
+    .replace(/(?<!\d)(\d{1,2})[-.](\d{1,2})[-.](\d{4})(?!\d)/g,'$1/$2/$3'));
+}
+// Dòng có nhắc tới ứng lương kèm con số. "đối ứng", "phản ứng"... không phải
+function isAdvanceLine(text){
+  const n=normVn(withoutDates(tidyAdvance(text))).replace(/\b(?:doi|dap|phan|thich|tuong|cung) ung\b/g,' ');
+  return /\bung\b/.test(n)&&(/\d/.test(n)||/\b(?:tram|trieu|nghin|ngan)\b/.test(n));
+}
+const ADV_BEFORE=/^(?:(?:da|tam|xin|cho|co|luong|tien|ngay|tru|lay|nhan|them|\d+) )*$/;
+const ADV_BETWEEN=/^(?:(?:va|ngay|them|da|tam|ung|luong|tien|dong|d|lan \d) ?)*$/;
+// → {items:[{amount,date,label}]} khi chắc chắn, hoặc {why} khi có nhắc ứng mà app không dám tự trừ
+function parseAdvance(text){
+  const line=tidyAdvance(text), n=normVn(withoutDates(line));
+  const before=n.slice(0,n.search(/\bung\b/));
+  if(/\b(?:chua|khong|ko|hok|hong|tra|hoan)\b|\bda tru\b/.test(n)) return {why:'không rõ còn phải trừ hay không'};
+  if(!ADV_BEFORE.test(before)) return {why:'không rõ của ai, hãy ghi “ứng ...” ở đầu dòng'};
+  if(/\b\d+ lan\b|\bx ?\d\b/.test(n)) return {why:'ghi nhiều lần, hãy ghi mỗi lần một dòng'};
+  const cuts=[]; let from=0;
+  for(;;){
+    const m=moneyMatch(line.slice(from)); if(!m) break;
+    const at=from+m.index, end=at+line.slice(at).match(/^[\d.,]+\s*(?:\p{L}+)?/u)[0].length;
+    cuts.push({at,end,amount:m.amount}); from=end;
+  }
+  if(!cuts.length||cuts.some(c=>c.amount<10000)) return {why:'không đọc được số tiền'};
+  for(let i=1;i<cuts.length;i++)
+    if(!ADV_BETWEEN.test(normVn(withoutDates(line.slice(cuts[i-1].end,cuts[i].at))))) return {why:'có nhiều số tiền, hãy ghi mỗi lần ứng một dòng'};
+  if(cuts.length===1){ const d=datesIn(line); return {items:[{amount:cuts[0].amount,date:d.length?d[d.length-1]:null,label:String(text).trim()}]}; }
+  const lead=datesIn(line.slice(0,cuts[0].at)).pop()||null;     // "4/11 ứng 500k, 15/11 ứng 800k": ngày đứng trước tiền
+  return {items:cuts.map((c,i)=>{
+    const prev=i?cuts[i-1].end:0, next=i+1<cuts.length?cuts[i+1].at:line.length;
+    const date=(lead?datesIn(line.slice(prev,c.at)):datesIn(line.slice(c.end,next))).pop()||null;
+    return {amount:c.amount,date,label:`ứng ${line.slice(c.at,c.end).trim()}${date?`(${date})`:''}`};
+  })};
+}
+// "giữ cọc 500k ứng 300k" → ["giữ cọc 500k","ứng 300k"]; "ứng 500k giữ 500k" cũng tách
+function splitAdvance(part){
+  if(!isAdvanceLine(part)) return [part];
+  const out=[], m=part.match(/(?<!\p{L})(?:(?:đã|tạm|xin|cho)\s+)*(?:ứng|ung)(?!\p{L})/iu);
+  let rest=part;
+  if(m&&/\d{3}|\d\s*(?:k|tr)/i.test(withoutDates(part.slice(0,m.index)))&&!isAdvanceLine(part.slice(0,m.index))){ out.push(part.slice(0,m.index)); rest=part.slice(m.index); }
+  const k=rest.search(/(?<=\d.*)(?<!\p{L})(?:giữ|cọc|phạt|thưởng|mượn|nvsx|bhxh|trừ\s+(?:\d+\s*k?\s*)?bhxh)(?!\p{L})/iu);
+  if(k>0){ out.push(rest.slice(0,k)); rest=rest.slice(k); }
+  out.push(rest);
+  return out.map(x=>x.trim()).filter(Boolean);
+}
+// Tách tên/lương với khoản ghi liền sau: "LAN 5000(bán hàng) ứng 500k(4/11)" → {head:"LAN 5000(bán hàng)",rest:"ứng 500k(4/11)"}
+function splitHeader(header){
+  const h=String(header).normalize('NFC');
+  const k=h.search(/(?<!\p{L})(?:(?:đã|tạm|xin|cho|tiền)\s+)*(?:ứng|ung|mượn|trừ|giữ|cọc|phạt|thưởng|bhxh|nvsx)(?!\p{L})/iu);
+  return k<0?{head:h,rest:''}:{head:h.slice(0,k).trim(),rest:h.slice(k).trim()};
+}
+// "-ứng 500k(4/11)", "-giữ 500", "-trừ 512k BHXH": gạch đầu dòng nhưng là khoản của người ngay phía trên
+function isPersonalItem(header){
+  const n=normVn(header);
+  return splitHeader(header).head===''&&(isAdvanceLine(header)||/^(?:muon|giu|coc)\b/.test(n)&&/\d/.test(n)||/\bbhxh\b/.test(n));
+}
+
 // ── Dòng tiêu đề của một nhân viên ──
 function parseHeader(header){
   const out={};
@@ -125,7 +199,8 @@ function parseHeader(header){
   if(hourly) out.hourlyRate=moneyOf(hourly[1],'k');
   else{
     // số đầu tiên có 3–5 chữ số, không phải một phần của ngày "4/11"
-    const m=h.match(/(^|[^\d\/])(\d{3,5})(?:\s*\+\s*(\d{2,4}))?(?![\d\/])/);
+    // và phải đứng trước "ứng/giữ/trừ...": "THÚY NGA ứng 500k" không phải lương 500k
+    const m=splitHeader(h).head.match(/(^|[^\d\/])(\d{3,5})(?:\s*\+\s*(\d{2,4}))?(?![\d\/])/);
     if(m){
       const base=+m[2];
       out.monthWage=base<100000?base*1000:base;
@@ -145,19 +220,26 @@ function parseHeader(header){
 
 // ── Toàn bộ khối ghi chú của một nhân viên ──
 function parseEmployeeNote(lines, period){
-  const prof={items:[],perShift:[],excuseDates:[],otDates:[],unparsed:[],info:[]};
+  const prof={items:[],perShift:[],excuseDates:[],otDates:[],unparsed:[],info:[],advLost:[]};
   if(!lines||!lines.length) return prof;
+  lines=lines.map(l=>String(l||'').normalize('NFC'));
   Object.assign(prof,parseHeader(lines[0]));
   const loan={principal:0,monthly:0,paid:0,label:''};
   // phần sau lương/giờ ở dòng tiêu đề cũng có thể là quy tắc, xử lý như một dòng
-  const headerRest=String(lines[0]).replace(/^[^\d]*\d{3,5}(\s*\+\s*\d{2,4})?/,'').replace(/\([^)]*\)/g,' ').trim();
-  const body=[headerRest,...lines.slice(1)];
+  const header=splitHeader(lines[0]);
+  const headerRest=header.head.replace(/^[^\d]*\d{3,5}(\s*\+\s*\d{2,4})?/,'').replace(/\([^)]*\)/g,' ').trim();
+  const body=[headerRest,header.rest,...lines.slice(1)];
   body.forEach((raw,idx)=>{
-    raw=String(raw||'').trim();
+    raw=canonMoney(raw).trim();
     if(!raw) return;
     // một dòng có thể chứa nhiều ý ngăn cách bằng dấu phẩy ("giữ 1000k,sau 17h x1,sau 18h x2")
     const parts=/,/.test(raw)&&!/xin\s*tr/i.test(raw)?raw.split(/,(?!\d{3}(?!\d))/):[raw];
-    parts.forEach(part=>{
+    // "ứng 500k(4/11), 800k(15/11)": phần sau chỉ có tiền thì vẫn là ứng
+    for(let i=1;i<parts.length;i++){
+      const p=bareToK(parts[i]), m=moneyMatch(p);
+      if(m&&isAdvanceLine(parts[i-1])&&/^(?:va |ngay )*\d[\d ]*(?:k|tr|trieu|nghin|ngan)?(?: d| dong| ngay)?$/.test(normVn(withoutDates(p)))) parts[i]='ứng '+parts[i].trim();
+    }
+    parts.flatMap(splitAdvance).forEach(part=>{
       const line=part.trim(); if(!line) return;
       const n=normVn(line);
       const dates=datesIn(line);
@@ -179,15 +261,22 @@ function parseEmployeeNote(lines, period){
         return used();
       }
       if(/\bmuon\b/.test(n)){
-        const all=[...line.matchAll(new RegExp(MONEY_RE,'gi'))];
+        const all=[...bareToK(line).matchAll(new RegExp(MONEY_RE,'gi'))];
         if(all[0]) loan.principal=moneyOf(all[0][1],all[0][2]);
         if(all[1]) loan.monthly=moneyOf(all[1][1],all[1][2]);
         loan.label=line;
+        if(!all[0]) prof.unparsed.push(line);
+        else if(!all[1]) prof.advLost.push({line,why:'không ghi mỗi tháng trừ bao nhiêu'});
         return used();
       }
-      if(/^ung\b/.test(n)){
-        if(dms==null||inPeriod(dms,period)) prof.items.push({kind:'ung',label:line,amount:-amt,date});
-        else prof.info.push(line+' (ngoài kỳ lương)');
+      if(isAdvanceLine(line)){
+        const adv=parseAdvance(line);
+        if(adv.why) prof.advLost.push({line,why:adv.why});
+        else adv.items.forEach(a=>{
+          const ms=a.date?dayMsOf(a.date,period):null;
+          if(ms==null||inPeriod(ms,period)) prof.items.push({kind:'ung',label:a.label,amount:-a.amount,date:a.date});
+          else prof.advLost.push({line:a.label,outside:true,why:`ngày nằm ngoài kỳ lương ${dateStrOfMs(period.start).slice(0,5)} đến ${dateStrOfMs(period.end).slice(0,5)}`});
+        });
         return used();
       }
       if(/\b(giu|coc)\b/.test(n)){ prof.info.push(line); return used(); }
@@ -240,7 +329,7 @@ function parseEmployeeNote(lines, period){
 
 // ── Các dòng chung của cả tiệm (không thuộc nhân viên nào) ──
 function parseGlobalNote(lines, period){
-  const g={salesOtDates:[],holidayDates:[],holidayTiers:[],holidayKitchen:0,perShift:[],lateList:[],unparsed:[]};
+  const g={salesOtDates:[],holidayDates:[],holidayTiers:[],holidayKitchen:0,perShift:[],lateList:[],unparsed:[],advLost:[]};
   let inHoliday=false, sawHoliday=false, headDates=null;
   (lines||[]).forEach(raw=>{
     const line=String(raw||'').trim(); if(!line) return;
@@ -266,6 +355,7 @@ function parseGlobalNote(lines, period){
       if(!inPeriod(ms,period)) return;
       // "Tú Uyên, Aly đau bụng xin đi trễ" → [Tú Uyên, Aly]
       late[2].split(/,|\bvà\b/i).forEach(chunk=>{
+        if(isAdvanceLine(chunk)){ g.advLost.push(`Ngày ${late[1]}: ${chunk.trim()}`); return; }
         const STOP=new Set(['xin','bao','di','hu','dau','do','nen','toi','den']);
         const words=chunk.trim().split(/\s+/); const keep=[];
         for(const w of words){ if(STOP.has(normVn(w))) break; keep.push(w); }
@@ -274,6 +364,7 @@ function parseGlobalNote(lines, period){
       });
       inHoliday=false; return;
     }
+    if(isAdvanceLine(line)){ g.advLost.push(line); inHoliday=false; return; }
     if(/\btinh them gio\b/.test(n)&&/\bban hang\b/.test(n)){
       dates.forEach(d=>{ const ms=dayMsOf(d,period); if(inPeriod(ms,period)) g.salesOtDates.push(dateStrOfMs(ms)); });
       inHoliday=false; return;
@@ -482,7 +573,7 @@ function shiftKitchenLate(table, days, period){
   return {table:out,lost};
 }
 
-const api={normVn,moneyOf,moneyMatch,bonusDates,parsePerShift,isShopBonusLine,isShopRuleHeader,isHolidayHeader,periodFromDates,dayMsOf,dateStrOfMs,datesIn,parseHeader,parseEmployeeNote,parseGlobalNote,matchShortName,noteNameTokens,assignNoteBlocks,suggestAliases,parseKitchenLate,parseKitchenLateSheet,kitchenLateShift,shiftKitchenLate};
+const api={normVn,moneyOf,canonMoney,moneyMatch,isAdvanceLine,splitHeader,isPersonalItem,bonusDates,parsePerShift,isShopBonusLine,isShopRuleHeader,isHolidayHeader,periodFromDates,dayMsOf,dateStrOfMs,datesIn,parseHeader,parseEmployeeNote,parseGlobalNote,matchShortName,noteNameTokens,assignNoteBlocks,suggestAliases,parseKitchenLate,parseKitchenLateSheet,kitchenLateShift,shiftKitchenLate};
 if(typeof module!=='undefined'&&module.exports) module.exports=api;
 root.NoteRules=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

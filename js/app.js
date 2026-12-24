@@ -69,6 +69,7 @@ let globalRules = { salesOtDates:[], holidayDates:[], holidayTiers:[], holidayKi
 let lateExcuse = {}, lateUnresolved = [];   // 'Tên|dd/mm/yyyy' → true; tên ngắn chưa gắn được
 let kitchenLateInfo = null;   // kỳ của file phạt bếp, phút chưa tính được
 let kitchenLate = {}, kitchenLateUnresolved = []; // tên NV → {ngày: phút}
+let advanceLost = [];    // dòng ứng/mượn trong ghi chú mà app chưa trừ: {who,emp,line,why,outside}
 let noteDuplicates = []; // NV bị gắn ≥2 khối ghi chú
 let payPeriod = null;
 let aiNotes = null;      // cách đọc ghi chú của Claude mà kế toán đã duyệt: {period, answer}; null = đọc theo cú pháp
@@ -314,9 +315,9 @@ function matchNotesToEmployees(){
   payPeriod=NoteRules.periodFromDates(allEmployeesData.flatMap(e=>e.rows.map(r=>r.dateStr)));
   const ai=activeAiNotes();
   if(ai) noteBlocks=ai.people;
-  let cur=null;
+  let cur=null, person=null;                             // person: khối của nhân viên gần nhất phía trên
   (ai?[]:noteRawLines).forEach(line=>{
-    if(!line.trim()){ cur=null; return; }                // dòng trống = hết khối
+    if(!line.trim()){ cur=person=null; return; }         // dòng trống = hết khối
     const m=line.match(DASH);
     let header=null;
     if(m) header=m[1].trim();
@@ -329,8 +330,16 @@ function matchNotesToEmployees(){
       const isWageHeader=/^\s*\p{Lu}[\p{Lu}\s.]+(?=[\s(])\D{0,30}\d{4,5}(?!\d)/u.test(line);
       if(!isMoneyLine&&((r.full&&r.best.length===1)||isWageHeader)) header=line.trim();
     }
-    if(header!==null){ cur={header,lines:[header]}; noteBlocks.push(cur); return; }
-    if(cur&&NoteRules.isHolidayHeader(line)) cur=null;       // "thưởng lễ 19-20/11" viết liền: hết khối của người phía trên
+    // "-ứng 500k(4/11)" có gạch đầu dòng vẫn là khoản của người phía trên
+    if(header!==null&&person&&NoteRules.isPersonalItem(header)){ cur=person; cur.lines.push(header); return; }
+    if(header!==null){
+      cur={header,lines:[header]}; noteBlocks.push(cur);
+      const h=NoteRules.parseHeader(header);
+      if((h.monthWage||h.hourlyRate)&&!NoteRules.isShopRuleHeader(header)) person=cur;
+      else if(NoteRules.splitHeader(header).head!=='') person=null;
+      return;
+    }
+    if(cur&&NoteRules.isHolidayHeader(line)) cur=person=null;       // "thưởng lễ 19-20/11" viết liền: hết khối của người phía trên
     // Mức thưởng của cả tiệm viết liền dưới tên một người vẫn là quy tắc chung
     if(cur&&!NoteRules.isShopBonusLine(line)) cur.lines.push(line.trim()); else noteOrphans.push(line.trim());
   });
@@ -348,9 +357,20 @@ function matchNotesToEmployees(){
   const pickedByHand=new Set(noteBlocks.filter(b=>b.manual).map(b=>noteBlockMap[b.key]));
   const assigned=new Map(NoteRules.assignNoteBlocks(autoBlocks.map(b=>b.name||b.header),
     emps.map(e=>e.name).filter(n=>!pickedByHand.has(n))).map((r,i)=>[autoBlocks[i],r]));
-  noteBlocks.forEach(block=>{
+  // "-THÚY NGA ứng 500k(18/11)" viết riêng một dòng: về đúng người đã có khối lương cùng tên
+  const addOnOwner=head=>{
+    const name=NoteRules.noteNameTokens(head).join(' ');
+    const same=noteBlocks.filter(b=>b.isPerson&&NoteRules.noteNameTokens(b.name||b.header).join(' ')===name);
+    if(same.length) return {emp:same.length===1?same[0].emp||null:null,partial:false};
+    return NoteRules.assignNoteBlocks([head],emps.map(e=>e.name))[0];
+  };
+  [...noteBlocks.filter(b=>b.isPerson),...noteBlocks.filter(b=>!b.isPerson)].forEach(block=>{
     const {isPerson,key}=block;
     const title=block.name||block.header;           // Claude tách sẵn tên; đọc theo cú pháp thì tên ở đầu dòng
+    const {head,rest}=ai?{head:title,rest:''}:NoteRules.splitHeader(block.header);
+    const aiAdvance=!!ai&&!isPerson&&(block.prof.advLost.length>0||block.prof.items.some(i=>i.kind==='ung'));
+    const addOn=aiAdvance||(!isPerson&&rest&&!NoteRules.isShopRuleHeader(block.header)&&NoteRules.noteNameTokens(head).length>0);
+    const isAdvance=aiAdvance||(addOn&&NoteRules.isAdvanceLine(rest));
     const shortName=title.split(/[0-9(]/)[0].trim()||title;
     let emp=null, partial=false;
     if(block.manual){
@@ -363,24 +383,52 @@ function matchNotesToEmployees(){
     } else {
       // Khối không có lương ("-Linh Nga xin nghỉ..."): chỉ nhận khi mở đầu bằng đủ họ tên
       const r=matchEmpPrefix(title,emps);
-      if(r.full&&r.best.length===1&&(r.k>1||NoteRules.noteNameTokens(title).length===1)) emp=r.best[0].name;
+      if(addOn){ const o=addOnOwner(head); emp=o.emp; partial=o.partial; }
+      else if(r.full&&r.best.length===1&&(r.k>1||NoteRules.noteNameTokens(title).length===1)) emp=r.best[0].name;
     }
     if(!emp){
-      if(isPerson||ai) noteMatchReport.unmatched.push({noteName:shortName,header:block.header,key});
+      if(isPerson||isAdvance||ai) noteMatchReport.unmatched.push({noteName:shortName,header:block.header,key});
       else globalLines.push(...block.lines);         // quy tắc chung (thưởng lễ, ngày tính OT...)
       return;
     }
     block.emp=emp;
     (empNoteLines[emp]=empNoteLines[emp]||[]).push(...block.lines);
-    blockCount[emp]=(blockCount[emp]||0)+1;
+    if(isPerson) blockCount[emp]=(blockCount[emp]||0)+1;
     noteMatchReport.matched.push({noteName:shortName,empName:emp,lines:block.lines.length,partial,key,manual:!!block.manual});
   });
   noteDuplicates=Object.keys(blockCount).filter(n=>blockCount[n]>1);
 
-  // Hồ sơ từng người: lấy khối đầu tiên có lương (khối trùng sẽ được cảnh báo)
-  empProfiles={};
-  noteBlocks.forEach(b=>{ if(b.emp&&!empProfiles[b.emp]) empProfiles[b.emp]=b.prof||NoteRules.parseEmployeeNote(b.lines,payPeriod); });
+  // Hồ sơ từng người: khối đầu tiên có lương (khối lương trùng sẽ được cảnh báo),
+  // cộng các dòng viết riêng không có lương ("-THÚY NGA ứng 500k")
+  empProfiles={}; advanceLost=[];
+  const unusedBlocks=noteBlocks.filter(b=>!b.emp&&noteMatchReport.unmatched.concat(noteMatchReport.ambiguous).some(u=>u.key===b.key));
+  [...new Set(noteBlocks.map(b=>b.emp).filter(Boolean))].forEach(emp=>{
+    const own=noteBlocks.filter(b=>b.emp===emp), main=own.find(b=>b.isPerson);
+    unusedBlocks.push(...own.filter(b=>b.isPerson&&b!==main));
+    if(ai){
+      empProfiles[emp]=NoteAi.mergeProfiles([...(main?[main]:[]),...own.filter(b=>!b.isPerson)].map(b=>b.prof));
+      empProfiles[emp].advLost.forEach(a=>advanceLost.push({who:emp,emp,...a}));
+      return;
+    }
+    const lines=main?[...main.lines]:[];
+    own.filter(b=>!b.isPerson).forEach(b=>{
+      const {head,rest}=NoteRules.splitHeader(b.header);
+      if(!lines.length) lines.push(head);
+      else if(!rest) lines.push(b.header);
+      if(rest) lines.push(rest);
+      lines.push(...b.lines.slice(1));
+    });
+    empProfiles[emp]=NoteRules.parseEmployeeNote(lines,payPeriod);
+    empProfiles[emp].advLost.forEach(a=>advanceLost.push({who:emp,emp,...a}));
+  });
   globalRules=ai?ai.shop:NoteRules.parseGlobalNote(globalLines,payPeriod);
+  unusedBlocks.forEach(b=>{
+    const p=b.prof||NoteRules.parseEmployeeNote(b.lines,payPeriod);
+    const why=b.emp?'nằm trong khối ghi chú thứ hai của người này':'ghi chú chưa gắn được vào nhân viên nào';
+    [...p.items.filter(i=>i.kind==='ung'||i.kind==='no').map(i=>i.label),...p.advLost.filter(a=>!a.outside).map(a=>a.line)]
+      .forEach(line=>advanceLost.push({who:(b.name||b.header).split(/[0-9(]/)[0].trim(),emp:b.emp||null,line,why}));
+  });
+  globalRules.advLost.forEach(line=>advanceLost.push({who:'',emp:null,line,why:'không rõ của ai, hãy ghi ngay dưới dòng tên người đó'}));
   resolveLateList();
   resolveKitchenLate();
 }
@@ -491,8 +539,17 @@ function renderNotesReport(){
       ${li(r.unmatched,m=>`<div style="padding-left:12px">• ${escHtml(m.header)} → ${pick('setNoteBlockEmp',m.key,'')}</div>`)}
       ${lateUnresolved.length?`<div style="color:var(--caramel);margin-top:4px">⚠️ Tên trong danh sách xin trễ chưa rõ là ai:</div>`:''}
       ${li(lateUnresolved,u=>`<div style="padding-left:12px">• “${escHtml(u.name)}” (${u.dates.map(d=>d.slice(0,5)).join(', ')}) → ${pick('setNoteNameEmp',u.key,'',u.cands.length?u.cands:names)}</div>`)}
+      ${advanceLostHtml()}
       ${g.unparsed.length?`<div style="color:var(--text-dim);margin-top:4px">ℹ️ Dòng chung chưa hiểu: ${g.unparsed.map(escHtml).join(' · ')}</div>`:''}
     </div>`;
+}
+
+// Mọi dòng ứng/mượn có trong ghi chú mà app chưa trừ, kèm lý do, để không dòng nào bị bỏ qua lặng lẽ
+function advanceLostHtml(){
+  const block=(list,color,title)=>list.length?`<div style="color:${color};margin-top:4px"><strong>${title}</strong></div>`+
+    list.map(a=>`<div style="padding-left:12px;color:${color}">• ${a.who?`<strong>${escHtml(a.who)}</strong>: `:''}“${escHtml(a.line)}” (${escHtml(a.why)})</div>`).join(''):'';
+  const red=advanceLost.filter(a=>!a.outside), out=advanceLost.filter(a=>a.outside);
+  return block(red,'var(--red)',`🔴 ${red.length} dòng ứng lương chưa trừ, cần xem lại:`)+block(out,'var(--caramel)',`⚠️ ${out.length} dòng ứng không trừ vì ngoài kỳ lương này:`);
 }
 
 // ── File phạt trễ của bếp ──
@@ -602,10 +659,11 @@ async function docxToText(file){
   const body=xml.split(/<w:body[\s>]/)[1]||xml;
   // Mỗi <w:p> là một đoạn = một dòng; <w:p/> rỗng = dòng trống
   const paras=xml.length?(body.match(/<w:p(?:\s[^>]*)?\/>|<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g)||[]):[];
+  // Xuống dòng bằng Shift+Enter (<w:br/>) cũng là hết dòng, không được dính "giữ 500k" với "ứng 500k"
   const lines=paras.map(pr=>{
-    const txt=(pr.match(/<w:t(?:\s[^>]*)?>[\s\S]*?<\/w:t>/g)||[])
-      .map(t=>t.replace(/^<w:t(?:\s[^>]*)?>/,'').replace(/<\/w:t>$/,'')).join('');
-    return decodeXmlEntities(txt.replace(/<w:tab\/>/g,' ')).trim();
+    const txt=(pr.match(/<w:t(?:\s[^>]*)?>[\s\S]*?<\/w:t>|<w:br(?:\s[^>]*)?\/>|<w:cr\/>|<w:tab\/>/g)||[])
+      .map(t=>/^<w:(?:br|cr)/.test(t)?'\n':t==='<w:tab/>'?' ':t.replace(/^<w:t(?:\s[^>]*)?>/,'').replace(/<\/w:t>$/,'')).join('');
+    return decodeXmlEntities(txt).split('\n').map(l=>l.trim()).filter(Boolean).join('\n');
   });
   if(!lines.join('').trim()) throw new Error('File .docx không có chữ nào đọc được');
   return lines.join('\n');
@@ -1194,6 +1252,7 @@ function calculate() {
     if(!empProfiles[emp.empName]) empChecks.push({lv:'do',msg:noteMatchReport.ambiguous.some(a=>a.cands.includes(emp.empName))?'Có ghi chú trùng tên, cần chọn đúng người':'Chưa có ghi chú'});
     if(noteDuplicates.includes(emp.empName)) empChecks.push({lv:'do',msg:'Có 2 khối ghi chú'});
     Object.keys(noteDateMap).filter(d=>!usedNoteDates.has(d)).forEach(d=>empChecks.push({lv:'do',msg:'Ghi chú nhắc ngày '+d.slice(0,5)+' (không có dòng chấm công): '+noteDateMap[d].join(' · ')}));
+    advanceLost.filter(a=>a.emp===emp.empName).forEach(a=>empChecks.push({lv:a.outside?'vang':'do',msg:`Ứng chưa trừ: ${a.line} (${a.why})`}));
     (prof.unparsed||[]).filter(l=>!NoteRules.datesIn(l).length).forEach(l=>empChecks.push({lv:'do',msg:'Ghi chú chưa tự tính: '+l}));
     const dayChecks=emp.processedRows.flatMap(r=>r.checks||[]);
     const nRed=empChecks.filter(c=>c.lv==='do').length+dayChecks.filter(c=>c.lv==='do').length;
@@ -1283,7 +1342,7 @@ const OVERVIEW_VALUES={
   month:e=>e.stats.hourlyRate?null:e.stats.monthWage,     // người trả theo giờ không có lương tháng → nằm cuối
   hour:e=>e.stats.wageHour, days:e=>e.stats.workDays, shifts:e=>e.stats.totalShifts,
   violations:e=>e.stats.lateDays+e.stats.earlyDays, base:e=>e.stats.baseSalary,
-  deduct:e=>overviewDeduct(e.stats), penalty:e=>e.stats.totalPenalty3k, bonus:e=>overviewBonus(e.stats),
+  deduct:e=>overviewDeduct(e.stats), penalty:e=>e.stats.totalPenalty3k, advance:e=>-e.stats.advances, bonus:e=>overviewBonus(e.stats),
   gross:e=>e.stats.grossWage, conf:e=>e.stats.confidence,
 };
 // Thứ tự đang hiện trên bảng tổng hợp; file Excel xuất ra cũng theo thứ tự này
@@ -1328,6 +1387,7 @@ function renderOverview() {
       <td>${fmtMoney(s.baseSalary)}</td>
       <td class="${deduct>0?'c-red':'c-muted'}">${deduct>0?'-'+fmtMoney(deduct):'—'}</td>
       <td class="${s.totalPenalty3k>0?'c-red':''}">${s.totalPenalty3k>0?'-'+fmtMoney(s.totalPenalty3k):'—'}</td>
+      <td class="${s.advances<0?'c-red':'c-muted'}" title="${escHtml(s.noteItems.filter(i=>i.kind==='ung'||i.kind==='no').map(i=>i.label).join(' · '))}">${s.advances<0?'-'+fmtMoney(-s.advances):'—'}</td>
       <td class="${bonusTotal>0?'c-green':''}">${bonusTotal>0?'+'+fmtMoney(bonusTotal):'—'}</td>
       <td class="c-bold c-caramel">${fmtMoney(s.grossWage)}</td>
       <td>${confHtml}</td>
@@ -1335,6 +1395,8 @@ function renderOverview() {
     </tr>`;
   }).join('');
   renderWageMissing();
+  const adv=document.getElementById('advance-lost');
+  if(adv){ adv.innerHTML=advanceLostHtml(); adv.style.display=advanceLost.length?'block':'none'; }
 }
 
 // Báo rõ ai chưa có lương trong ghi chú để không lọt số tạm tính vào bảng lương
@@ -1960,8 +2022,9 @@ function buildStyledSummarySheet(built) {
     });
     const conf=s.confidence===undefined?'':`${{xanh:'🟢',vang:'🟡',do:'🔴'}[confidenceLevel(s)]} Tin cậy ${s.confidence}`;
     const note=[conf,s.wageSource==='missing'?`Chưa có lương, tạm tính ${DEFAULT_MONTH_WAGE.toLocaleString('en-US')}`:'',
+      advanceLost.some(a=>a.emp===emp.empName&&!a.outside)?'Có dòng ứng chưa trừ':'',
       s.missingOutDays?`${s.missingOutDays} ngày thiếu giờ`:''].filter(Boolean).join(' · ');
-    const needsCheck=s.wageSource==='missing'||s.missingOutDays>0;
+    const needsCheck=s.wageSource==='missing'||s.missingOutDays>0||advanceLost.some(a=>a.emp===emp.empName&&!a.outside);
     const info=metaOf[emp.empName];
     // Tham chiếu sang sheet cá nhân: 'Tên sheet'!Ô  /  SUM('Tên sheet'!X10:X40)
     const SH=info?`'${String(info.sheet).replace(/'/g,"''")}'!`:null;

@@ -121,6 +121,7 @@ function buildClaudePreview(answer){
     const doubts=[
       ...globalRules.unparsed.map(text=>({name:'Quy tắc chung',text})),
       ...noteBlocks.flatMap(b=>b.prof.unparsed.map(text=>({name:b.emp||b.name,text}))),
+      ...advanceLost.map(a=>({name:a.who||'Quy tắc chung',text:`Chưa trừ: ${a.line} (${a.why})`})),
       ...noteMatchReport.unmatched.map(m=>({name:m.noteName,text:'không tìm thấy người này trong chấm công'})),
       ...noteMatchReport.ambiguous.map(m=>({name:m.noteName,text:'trùng tên, cần chọn đúng người'})),
     ];

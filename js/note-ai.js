@@ -53,8 +53,8 @@ people: mỗi nhân viên có phần ghi chú riêng là một mục, thường 
 - bhxh: số tiền trừ BHXH; ghi trừ BHXH mà không có số thì 512000.
 - excuseAll: được xin trễ cả tháng hoặc cả nhóm ca ("xin trễ", "XT", "xin trễ các ca túi"). excuseDates: các ngày xin trễ cụ thể. otDates: các ngày riêng người này được tính thêm giờ.
 - trialFrom, trialTo: ngày đầu và cuối thử việc.
-- loan: khoản mượn trả góp. principal: số mượn; monthly: trả mỗi tháng; paidBefore: tổng đã trả vào các ngày trước khi kỳ lương bắt đầu; line: dòng ghi khoản mượn. Không tạo items cho việc trả góp này.
-- items: khoản một lần. "thuong": cộng thêm (NVSX, xếp lịch, giám sát...). "tru": phạt, hư bánh, mua bánh, trừ thuế, bù thuế có dấu trừ. "ung": ứng lương. date là "" khi không ghi ngày.
+- loan: khoản mượn trả góp. principal: số mượn; monthly: trả mỗi tháng, 0 khi không ghi; paidBefore: tổng đã trả vào các ngày trước khi kỳ lương bắt đầu; line: dòng ghi khoản mượn. Không tạo items cho việc trả góp này.
+- items: khoản một lần. "thuong": cộng thêm (NVSX, xếp lịch, giám sát...). "tru": phạt, hư bánh, mua bánh, trừ thuế, bù thuế có dấu trừ. "ung": ứng lương, mỗi lần ứng một mục; "ứng 1000" là 1.000.000, "1tr5" là 1.500.000. Dòng ứng không rõ số tiền, không rõ của ai hoặc không rõ còn phải trừ hay không thì đưa vào unclearLines. date là "" khi không ghi ngày.
 - perShift: thưởng riêng người này theo mỗi ca hoặc mỗi ngày. dates rỗng nghĩa là mọi ngày trong kỳ.
 - memoLines: dòng chỉ để nhớ, không ảnh hưởng tiền tháng này, như "giữ 500", "cọc 1000k" (tiền cọc không trừ). Ngày nằm trong ngoặc ở dòng tên là ngày vào làm, bỏ qua.
 
@@ -83,9 +83,9 @@ function minutesOf(s){
   const m=/^(\d{1,2}):(\d{2})$/.exec(String(s||'').trim());
   return m&&+m[1]<24&&+m[2]<60?+m[1]*60+ +m[2]:null;
 }
-// Số tiền Claude trả về có thật sự được viết trong ghi chú không: 8200 · 512k · 1,5tr · 100.000
+// Số tiền Claude trả về có thật sự được viết trong ghi chú không: 8200 · 512k · 1,5tr · 1tr5 · 100.000
 function amountWritten(amount, text){
-  return (String(text).match(/\d+(?:[.,]\d+)*/g)||[]).some(tok=>{
+  return ((text+'\n'+N.canonMoney(text)).match(/\d+(?:[.,]\d+)*/g)||[]).some(tok=>{
     const whole=+tok.replace(/[.,]/g,''), dec=parseFloat(tok.replace(',','.'));
     return [whole,whole*1000,dec*1000,dec*1000000].some(v=>Math.round(v)===amount);
   });
@@ -124,7 +124,7 @@ function convertAnswer(answer, text, period){
     idx.forEach(n=>seen.add(n));
     const header=lineAt(p.headerLine).replace(/^\s*[-\u2010-\u2015\u2022\u00b7*]\s*/,'')||p.name;
     const lines=[header,...idx.filter(n=>n!==p.headerLine).map(lineAt)];
-    const prof={items:[],perShift:[],excuseDates:[],otDates:[],unparsed:[],info:[]};
+    const prof={items:[],perShift:[],excuseDates:[],otDates:[],unparsed:[],info:[],advLost:[]};
     const block=lines.join('\n'), rd=reader(prof.unparsed,block);
     if(p.hourlyRate>0) prof.hourlyRate=rd.amount(p.hourlyRate,header);
     else if(p.monthWage>0) prof.monthWage=rd.amount(p.monthWage,header);
@@ -153,6 +153,9 @@ function convertAnswer(answer, text, period){
       if(i.date){
         const ms=msOf(i.date);
         if(ms==null){ prof.unparsed.push(`${label} (Claude trả về ngày lạ “${i.date}”)`); return; }
+        if(!inPeriod(ms)&&i.kind==='ung'){
+          prof.advLost.push({line:label,outside:true,why:`ngày nằm ngoài kỳ lương ${N.dateStrOfMs(period.start).slice(0,5)} đến ${N.dateStrOfMs(period.end).slice(0,5)}`}); return;
+        }
         if(!inPeriod(ms)){ prof.info.push(label+' (ngoài kỳ lương)'); return; }
         date=N.dateStrOfMs(ms);
       }
@@ -163,15 +166,16 @@ function convertAnswer(answer, text, period){
       const label=lineAt(p.loan.line)||'mượn';
       const due=Math.min(rd.amount(p.loan.monthly,label),Math.max(0,rd.amount(p.loan.principal,label)-Math.max(0,p.loan.paidBefore)));
       if(due>0) prof.items.push({kind:'no',label:`Trả nợ (${label})`,amount:-due});
-    }
+    }else if(p.loan.principal>0) prof.advLost.push({line:lineAt(p.loan.line)||'mượn',why:'không ghi mỗi tháng trừ bao nhiêu'});
     p.memoLines.forEach(n=>{ if(lineAt(n)&&n!==p.headerLine) prof.info.push(lineAt(n)); });
-    p.unclearLines.forEach(n=>{ if(lineAt(n)){ seen.add(n); prof.unparsed.push(lineAt(n)); } });
+    p.unclearLines.forEach(n=>{ if(lineAt(n)){ seen.add(n);
+      if(N.isAdvanceLine(lineAt(n))) prof.advLost.push({line:lineAt(n),why:'Claude không chắc phải trừ bao nhiêu'}); else prof.unparsed.push(lineAt(n)); } });
     prof.unparsed=uniq(prof.unparsed); prof.info=uniq(prof.info);
     return {name:p.name.trim()||header,header,lines,prof};
   });
 
   const s=answer.shop;
-  const shop={salesOtDates:[],holidayDates:[],holidayTiers:[],holidayKitchen:0,perShift:[],lateList:[],unparsed:[]};
+  const shop={salesOtDates:[],holidayDates:[],holidayTiers:[],holidayKitchen:0,perShift:[],lateList:[],unparsed:[],advLost:[]};
   const rd=reader(shop.unparsed,src.join('\n'));
   s.lines.forEach(n=>seen.add(n));
   shop.salesOtDates=rd.dates(s.salesOtDates,'Bán hàng tính thêm giờ');
@@ -184,15 +188,22 @@ function convertAnswer(answer, text, period){
     if(!rule.dates&&shop.holidayDates.length) rule.dates=shop.holidayDates;      // như parseGlobalNote: có ngày lễ thì theo ngày lễ
     shop.perShift.push(rule); });
   s.late.forEach(l=>{ seen.add(l.line); rd.dates([l.date],lineAt(l.line)).forEach(date=>shop.lateList.push({date,name:l.name,raw:lineAt(l.line)})); });
-  s.unclearLines.forEach(n=>{ if(lineAt(n)){ seen.add(n); shop.unparsed.push(lineAt(n)); } });
+  s.unclearLines.forEach(n=>{ if(lineAt(n)){ seen.add(n); (N.isAdvanceLine(lineAt(n))?shop.advLost:shop.unparsed).push(lineAt(n)); } });
   // Dòng Claude không nhắc tới: không được im lặng bỏ qua
   const missed=src.filter((l,i)=>l&&!seen.has(i+1));
-  missed.forEach(l=>shop.unparsed.push(l+' (Claude bỏ sót dòng này)'));
+  missed.forEach(l=>(N.isAdvanceLine(l)?shop.advLost:shop.unparsed).push(l+' (Claude bỏ sót dòng này)'));
   shop.unparsed=uniq(shop.unparsed);
   return {people,shop,missed};
 }
 
-const api={ANSWER_SCHEMA,SYSTEM_PROMPT,buildUserMessage,convertAnswer,amountWritten,periodKey};
+// Một người có nhiều mục ("-THÚY NGA ứng 500k" viết riêng): mục đầu quyết định lương và giờ, các khoản thì cộng lại
+function mergeProfiles(profs){
+  const out=Object.assign({},...[...profs].reverse());
+  ['items','perShift','excuseDates','otDates','unparsed','info','advLost'].forEach(k=>{ out[k]=profs.flatMap(p=>p[k]); });
+  return out;
+}
+
+const api={ANSWER_SCHEMA,SYSTEM_PROMPT,buildUserMessage,convertAnswer,mergeProfiles,amountWritten,periodKey};
 if(typeof module!=='undefined'&&module.exports) module.exports=api;
 root.NoteAi=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

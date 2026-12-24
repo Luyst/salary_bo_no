@@ -71,3 +71,41 @@ test('khối "-Thưởng...", "-Bán hàng..." không phải tên người',()=>
   for(const l of ['THƯƠNG 5000(bán hàng)','NGÂN 5000 bán hàng']) assert.ok(!N.isShopRuleHeader(l),l);
   assert.ok(N.isHolidayHeader('thưởng lễ 19-20/11 theo mức')); assert.ok(!N.isHolidayHeader('thưởng lễ 20/11 +100k'));
 });
+
+// ── Ứng lương ──
+const note=(...l)=>N.parseEmployeeNote(['LAN 5000(bán hàng)',...l],P);
+const ung=p=>p.items.filter(i=>i.kind==='ung').map(i=>[i.amount,i.date]);
+test('ứng lương: các cách viết đều được trừ đúng số',()=>{
+  for(const [l,amount,date] of [
+    ['ứng 500k(4/11)',-500000,'4/11'],['đã ứng 500k(4/11)',-500000,'4/11'],['tạm ứng 500k',-500000,null],['xin ứng 500k(4/11)',-500000,'4/11'],
+    ['4/11 ứng 500k',-500000,'4/11'],['ngày 4/11 ứng 500k',-500000,'4/11'],['ứng500k',-500000,null],['trừ ứng 500k',-500000,null],
+    ['ứng 1000',-1000000,null],['ứng 1.500k',-1500000,null],['ứng 1tr5(4/11)',-1500000,'4/11'],['ứng 1tr500',-1500000,null],['ứng 1,5tr',-1500000,null],
+    ['ứng 1 triệu rưỡi',-1500000,null],['ứng 2 củ',-2000000,null],['ứng 1tr 5/11',-1000000,'5/11'],['ứng 500.000đ',-500000,null],['ứng 1 triuk(22/11)',-1000000,'22/11'],
+  ]){
+    for(const line of [l,l.normalize('NFD')]){ const p=note(line); assert.deepEqual(ung(p),[[amount,date]],l); assert.deepEqual([p.unparsed,p.advLost],[[],[]],l); }
+  }
+});
+test('ứng nhiều lần trên một dòng, hoặc chung dòng với khoản khác',()=>{
+  const two=[[-500000,'4/11'],[-800000,'15/11']];
+  for(const l of ['ứng 500k(4/11), 800k(15/11)','ứng 500k(4/11)+800k(15/11)','ứng 500k(4/11), ứng 800k(15/11)','4/11 ứng 500k, 15/11 ứng 800k']) assert.deepEqual(ung(note(l)),two,l);
+  let p=note('giữ cọc 500k ứng 300k'); assert.deepEqual(ung(p),[[-300000,null]]); assert.deepEqual(p.info,['giữ cọc 500k']);
+  p=note('ứng 500k trừ 512k BHXH'); assert.deepEqual(ung(p),[[-500000,null]]); assert.equal(p.bhxh,512000);
+  p=N.parseEmployeeNote(['LAN 5000(bán hàng) ứng 500k(4/11)'],P); assert.equal(p.monthWage,5000000); assert.deepEqual(ung(p),[[-500000,'4/11']]);
+});
+test('ứng mà app không chắc thì không trừ nhưng phải báo, không im lặng',()=>{
+  for(const l of ['ứng hai triệu','ứng 2000k trả dần 500k','ứng 500k còn 300k','ứng 3 lần 500k','Hoa ứng 500k','đã trừ ứng 500k','mượn 500k(4/11)']){
+    const p=note(l); assert.deepEqual(p.items,[],l); assert.equal(p.advLost.length,1,l);
+  }
+  const p=note('ứng 500k(24/11)'); assert.deepEqual(p.items,[]); assert.equal(p.advLost[0].outside,true);
+  assert.deepEqual(note('phản ứng 2 lần với khách').advLost,[]);
+});
+test('"-THÚY NGA ứng 500k" không phải người có lương 500k',()=>{
+  assert.equal(N.parseHeader('THÚY NGA ứng 500k(18/11)').monthWage,undefined);
+  assert.equal(N.parseHeader('THƯƠNG 3500(bán hàng)').monthWage,3500000);
+  assert.equal(N.parseHeader('TRÀ 3500 giữ 500').monthWage,3500000);
+  assert.equal(N.isPersonalItem('ứng 500k(4/11)'),true); assert.equal(N.isPersonalItem('THÚY NGA ứng 500k'),false); assert.equal(N.isPersonalItem('thưởng lễ 19-20/11'),false);
+});
+test('ứng ghi trong danh sách theo ngày thì báo, không tính là xin trễ',()=>{
+  const r=g('Ngày 9/11: Truyền ứng 500k, My xin đi trễ');
+  assert.deepEqual(r.lateList.map(x=>x.name),['My']); assert.deepEqual(r.advLost,['Ngày 9/11: Truyền ứng 500k']);
+});

@@ -33,7 +33,7 @@ test('ngày ngoài kỳ không biến thành "mọi ngày"',()=>{
 });
 test('khoản ngoài kỳ lương không bị trừ',()=>{
   const {people:[p]}=read('-MY 4000\nứng 500k(20/10)',[person({name:'MY',lines:[1,2],monthWage:4000000,items:[{kind:'ung',amount:500000,date:'20/10/2026',line:2}]})]);
-  assert.deepEqual(p.prof.items,[]); assert.match(p.prof.info[0],/ngoài kỳ lương/);
+  assert.deepEqual(p.prof.items,[]); assert.equal(p.prof.advLost[0].outside,true); assert.match(p.prof.advLost[0].why,/ngoài kỳ lương/);
 });
 test('app tự tính khoản trả nợ tháng này',()=>{
   const loan=paidBefore=>read('-MY 4000\nmượn 5000k tháng trả 1000k',[person({name:'MY',lines:[1,2],monthWage:4000000,loan:{principal:5000000,monthly:1000000,paidBefore,line:2}})]).people[0].prof.items.map(i=>i.amount);
@@ -56,4 +56,20 @@ test('ngày sai dạng thì báo, không đoán',()=>{
 test('lời nhắn gửi Claude: đánh số dòng gốc, có kỳ lương',()=>{
   const m=A.buildUserMessage('-MY 4000\n\nứng 500k',P);
   assert.match(m,/24\/10\/2026 đến 23\/11\/2026/); assert.match(m,/^1: -MY 4000\n3: ứng 500k$/m);
+});
+test('ứng lương chưa trừ được thì vào danh sách báo đỏ, không im lặng',()=>{
+  const r=read('-MY 4000\nứng hai triệu\nmượn 5000k\n\nHoa ứng 500k',[person({name:'MY',lines:[1,2,3],monthWage:4000000,unclearLines:[2],loan:{principal:5000000,monthly:0,paidBefore:0,line:3}})]);
+  // "ứng hai triệu" không có chữ số nhưng vẫn là một dòng ứng
+  assert.deepEqual(r.people[0].prof.advLost.map(a=>a.line).sort(),['mượn 5000k','ứng hai triệu']);
+  assert.deepEqual(r.people[0].prof.unparsed,[]);
+  assert.match(r.shop.advLost[0],/Hoa ứng 500k/);
+});
+test('các cách viết tiền "1tr5", "1 triệu rưỡi", "2 củ" được coi là có trong ghi chú',()=>{
+  for(const [v,s] of [[1500000,'ứng 1tr5(4/11)'],[1500000,'ứng 1 triệu rưỡi'],[2000000,'ứng 2 củ'],[1500000,'ứng 1.500k']]) assert.ok(A.amountWritten(v,s),s);
+});
+test('khoản viết riêng được cộng vào người đã có lương, không đổi lương của người đó',()=>{
+  const {people}=read('-NGA 5000\nứng 300k\n\n-NGA ứng 500k',[person({name:'NGA',lines:[1,2],monthWage:5000000,role:'ban_hang',items:[{kind:'ung',amount:300000,date:'',line:2}]}),
+    person({name:'NGA',headerLine:4,lines:[4],items:[{kind:'ung',amount:500000,date:'',line:4}]})]);
+  const p=A.mergeProfiles(people.map(x=>x.prof));
+  assert.equal(p.monthWage,5000000); assert.equal(p.role,'ban_hang'); assert.deepEqual(p.items.map(i=>i.amount),[-300000,-500000]);
 });
