@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <!-- connect-src 'none': trình duyệt chặn mọi kết nối gửi dữ liệu ra ngoài từ trang này -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob:; worker-src blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <meta name="robots" content="noindex">
+  <title>Đối chiếu công nợ sàn</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div><h1>Đối chiếu công nợ sàn</h1><p>Shopee, TikTok Shop, Lazada so với sổ kế toán</p></div>
+  <div class="hd-r"><span id="save" role="status"></span><button id="wipe" class="btn danger" type="button">Xóa hết dữ liệu</button></div>
+</header>
+<main>
+  <section class="panel">
+    <h2>1. Thả file vào đây</h2>
+    <div class="drop" id="drop"><input type="file" id="file" multiple accept=".xlsx,.xlsm,.xls" aria-label="Chọn file Excel"><strong>Kéo thả hoặc bấm để chọn, được nhiều file một lúc</strong><span>File được đọc ngay trên máy này, không gửi đi đâu.</span></div>
+    <div id="busy" role="status"></div>
+    <div id="files"></div>
+    <details id="need"><summary>Cần những file nào, tính thế nào?</summary><div class="help">
+      <table><thead><tr><th>File</th><th>Dùng để</th></tr></thead><tbody>
+        <tr><td><b>Tổng hợp công nợ theo đối tượng</b> của tháng (mỗi pháp nhân một file, xuất từ phần mềm kế toán)</td><td>Lấy số dư trên sổ và danh sách shop. Bắt buộc.</td></tr>
+        <tr><td><b>File Shopee, TikTok, Lazada của tháng</b> trên Drive (Tệp, Tải xuống, Microsoft Excel)</td><td>Đơn sàn đã trả, phí, lịch sử ví, Sổ nhật ký chung, Sổ bán hàng.</td></tr>
+        <tr><td><b>File của tháng liền sau</b></td><td>Biết đơn nào ghi sổ tháng này mà tháng sau sàn mới trả.</td></tr>
+        <tr><td><b>Số dư ví cuối tháng</b></td><td>Shopee tự đọc từ sheet "Tien". TikTok và một số shop Lazada phải nhập tay.</td></tr>
+      </tbody></table>
+      <p><b>Lệch = Số dư ví + Đơn đã ghi sổ mà sàn chưa trả − Số dư trên sổ.</b> Ra 0 là khớp. Số dương nghĩa là sổ đang thấp hơn thực tế ở sàn, số âm là sổ đang cao hơn.</p>
+      <p><b>Từng sàn lấy số ở đâu</b></p>
+      <table><thead><tr><th>Sàn</th><th>Số dư ví</th><th>Đơn chưa trả</th><th>Phí</th></tr></thead><tbody>
+        <tr><td>Shopee</td><td>Cột số dư của giao dịch cuối cùng trong tháng ở sheet "Tien"</td><td>Đơn có hóa đơn trong tháng nhưng ngày hoàn thành thanh toán sang tháng sau hoặc chưa có</td><td>Tổng phí trên các đơn đã thanh toán, cộng phí trừ thẳng vào ví, so với hóa đơn phí trên sổ</td></tr>
+        <tr><td>TikTok</td><td>Nhập tay, trừ khi sheet ví có cột "Số dư tại ngày"</td><td>Như trên, tính theo ngày quyết toán. Hoa hồng creator đã ghi sổ trước khi sàn trả thì trừ ra</td><td>Phí trên đơn đã quyết toán so với hóa đơn phí</td></tr>
+        <tr><td>Lazada</td><td>Lazada tự rút hết về ngân hàng, nên số dư là phần quyết toán vào ví sau lần rút cuối của tháng</td><td>Như trên. Kỳ đã chốt trong tháng mà tháng sau mới trả thì tính số sau phí</td><td>Phí trên bảng kê so với hóa đơn phí Lazada xuất</td></tr>
+      </tbody></table>
+      <p><b>Những lỗi tool tự dò:</b> đơn sàn đã trả mà chưa có hóa đơn, giá trị hóa đơn khác tiền hàng, hàng trả lại chưa ghi giảm hoặc ghi giảm sang tháng khác, phí ghi sổ khác phí sàn trừ, hóa đơn phí ghi trùng hoặc ghi nhầm shop, tiền rút về ngân hàng khác lịch sử ví.</p>
+      <p><b>Phần còn lại</b> là số tool chưa giải thích được bằng các đơn trong tháng, thường là lệch dồn từ tháng trước. Nên kiểm từ tháng cũ tới tháng mới.</p>
+      <p>Dữ liệu được lưu trong trình duyệt của máy này, tải lại trang vẫn còn. Mở bằng máy khác hoặc trình duyệt khác thì phải thả lại file. Dùng máy chung thì bấm "Xóa hết dữ liệu" khi xong.</p>
+      <p>Số dư trên sổ gồm tài khoản 131 của shop, khách sàn (KL_), đối tác sàn (DTGH) và 331 của nhà cung cấp thuộc sàn đó.</p>
+    </div></details>
+  </section>
+  <section class="panel" id="result" hidden>
+    <div class="bar"><h2>2. Kết quả</h2><label>Tháng <select id="month"></select></label><button id="export" class="btn primary" type="button">Xuất Excel</button></div>
+    <div id="entity"></div>
+    <div class="scroll"><table id="table"></table></div>
+  </section>
+  <section class="panel" id="detail" hidden></section>
+</main>
+<script src="vendor/xlsx.bundle.js"></script>
+<script src="parse.js"></script><script src="recon.js"></script><script src="export.js"></script><script src="reader.js"></script><script src="app.js"></script>
+</body>
+</html>
