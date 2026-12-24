@@ -573,7 +573,7 @@ function shiftKitchenLate(table, days, period){
   return {table:out,lost};
 }
 
-const api={normVn,moneyOf,moneyMatch,isAdvanceLine,splitHeader,isPersonalItem,bonusDates,parsePerShift,isShopBonusLine,isShopRuleHeader,isHolidayHeader,periodFromDates,dayMsOf,dateStrOfMs,datesIn,parseHeader,parseEmployeeNote,parseGlobalNote,matchShortName,noteNameTokens,assignNoteBlocks,suggestAliases,parseKitchenLate,parseKitchenLateSheet,kitchenLateShift,shiftKitchenLate};
+const api={normVn,moneyOf,canonMoney,moneyMatch,isAdvanceLine,splitHeader,isPersonalItem,bonusDates,parsePerShift,isShopBonusLine,isShopRuleHeader,isHolidayHeader,periodFromDates,dayMsOf,dateStrOfMs,datesIn,parseHeader,parseEmployeeNote,parseGlobalNote,matchShortName,noteNameTokens,assignNoteBlocks,suggestAliases,parseKitchenLate,parseKitchenLateSheet,kitchenLateShift,shiftKitchenLate};
 if(typeof module!=='undefined'&&module.exports) module.exports=api;
 root.NoteRules=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

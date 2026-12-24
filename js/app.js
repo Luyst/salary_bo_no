@@ -72,6 +72,7 @@ let kitchenLate = {}, kitchenLateUnresolved = []; // tên NV → {ngày: phút}
 let advanceLost = [];    // dòng ứng/mượn trong ghi chú mà app chưa trừ: {who,emp,line,why,outside}
 let noteDuplicates = []; // NV bị gắn ≥2 khối ghi chú
 let payPeriod = null;
+let aiNotes = null;      // cách đọc ghi chú của Claude mà kế toán đã duyệt: {period, answer}; null = đọc theo cú pháp
 const KITCHEN_DEFAULT = { dong_da:[7*60,17*60], hung_vuong:[8*60,18*60], nui_thanh:[8*60,18*60] };
 let currentEmpIndex = 0;
 let overviewSort = null;   // {key,dir} — null = thứ tự gốc. allEmployeesData không bị đổi thứ tự
@@ -118,6 +119,7 @@ function captureSnapshot() {
     kitchenLateRaw,
     kitchenLateFileName,
     kitchenLateMap,
+    aiNotes,
     kitchenLateShiftTo,
     wageIsMonthly: true,
   };
@@ -139,6 +141,7 @@ function restoreSnapshot(snapshot={}) {
   notesText=snapshot.notesText||''; notesFileName=snapshot.notesFileName||'';
   aliasMap=snapshot.aliasMap||{}; punchSwap=snapshot.punchSwap||{}; noteBlockMap=snapshot.noteBlockMap||{}; noteNameMap=snapshot.noteNameMap||{};
   kitchenLateRaw=snapshot.kitchenLateRaw||null; kitchenLateFileName=snapshot.kitchenLateFileName||''; kitchenLateMap=snapshot.kitchenLateMap||{}; kitchenLateShiftTo=snapshot.kitchenLateShiftTo??null;
+  aiNotes=snapshot.aiNotes||null;
   noteRawLines=parseNotesText(notesText);
   updateAllZoneStatuses();
   const all=[...branchRaw.dong_da,...branchRaw.hung_vuong,...branchRaw.nui_thanh];
@@ -178,7 +181,7 @@ function resetWorkspace() {
   branchRaw={ dong_da:[], hung_vuong:[], nui_thanh:[] };
   allEmployeesData=[];
   notificationState={}; bonusState={}; roleState={}; wageState={}; wageExpr={}; clockOutOverride={}; clockInOverride={};
-  notesText=''; notesFileName=''; noteRawLines=[];
+  notesText=''; notesFileName=''; noteRawLines=[]; aiNotes=null; resetClaudePreview();
   aliasMap={}; punchSwap={}; noteBlockMap={}; noteNameMap={}; kitchenLateRaw=null; kitchenLateFileName=''; kitchenLateMap={}; kitchenLateShiftTo=null;
   matchNotesToEmployees(); renderNotesReport();
   currentEmpIndex=0; overviewSort=null;
@@ -294,6 +297,12 @@ function matchEmpPrefix(line, emps){
   return {best,k:bestK,full:bestKey>=0&&bestKey%10===1};
 }
 
+// Kết quả Claude đọc chỉ đúng với kỳ lương lúc đọc; khác kỳ thì trở lại đọc theo cú pháp
+function activeAiNotes(){
+  if(!aiNotes||!payPeriod||aiNotes.period!==NoteAi.periodKey(payPeriod)) return null;
+  return NoteAi.convertAnswer(aiNotes.answer,notesText,payPeriod);
+}
+
 // Cắt khối + ghép vào nhân viên (chạy lại mỗi khi danh sách NV thay đổi)
 function matchNotesToEmployees(){
   empNoteLines={}; noteBlocks=[]; noteOrphans=[];
@@ -303,8 +312,11 @@ function matchNotesToEmployees(){
   // Word đôi khi nuốt dấu "-" (bullet tự động): nếu cả file không có dòng nào
   // bắt đầu bằng gạch đầu dòng thì coi dòng mở đầu bằng đúng tên NV là khối mới
   const hasDash=noteRawLines.some(l=>DASH.test(l));
+  payPeriod=NoteRules.periodFromDates(allEmployeesData.flatMap(e=>e.rows.map(r=>r.dateStr)));
+  const ai=activeAiNotes();
+  if(ai) noteBlocks=ai.people;
   let cur=null, person=null;                             // person: khối của nhân viên gần nhất phía trên
-  noteRawLines.forEach(line=>{
+  (ai?[]:noteRawLines).forEach(line=>{
     if(!line.trim()){ cur=person=null; return; }         // dòng trống = hết khối
     const m=line.match(DASH);
     let header=null;
@@ -332,33 +344,34 @@ function matchNotesToEmployees(){
     if(cur&&!NoteRules.isShopBonusLine(line)) cur.lines.push(line.trim()); else noteOrphans.push(line.trim());
   });
 
-  payPeriod=NoteRules.periodFromDates(allEmployeesData.flatMap(e=>e.rows.map(r=>r.dateStr)));
   const globalLines=[...noteOrphans];
   const blockCount={};
   noteBlocks.forEach(block=>{
-    const prof=NoteRules.parseEmployeeNote(block.lines,payPeriod);
-    block.isPerson=!!(prof.monthWage||prof.hourlyRate)&&!NoteRules.isShopRuleHeader(block.header);  // số trong "bán hàng mỗi ca 100.000" không phải lương
+    const prof=block.prof||NoteRules.parseEmployeeNote(block.lines,payPeriod);
+    block.isPerson=!!(prof.monthWage||prof.hourlyRate)&&(!!ai||!NoteRules.isShopRuleHeader(block.header));  // số trong "bán hàng mỗi ca 100.000" không phải lương
     block.key=normVn(block.header);
     block.manual=Object.prototype.hasOwnProperty.call(noteBlockMap,block.key);   // kế toán đã chọn tay
   });
   // Tự gắn các khối có lương, bỏ qua người đã được chọn tay
   const autoBlocks=noteBlocks.filter(b=>b.isPerson&&!b.manual);
   const pickedByHand=new Set(noteBlocks.filter(b=>b.manual).map(b=>noteBlockMap[b.key]));
-  const assigned=new Map(NoteRules.assignNoteBlocks(autoBlocks.map(b=>b.header),
+  const assigned=new Map(NoteRules.assignNoteBlocks(autoBlocks.map(b=>b.name||b.header),
     emps.map(e=>e.name).filter(n=>!pickedByHand.has(n))).map((r,i)=>[autoBlocks[i],r]));
   // "-THÚY NGA ứng 500k(18/11)" viết riêng một dòng: về đúng người đã có khối lương cùng tên
   const addOnOwner=head=>{
     const name=NoteRules.noteNameTokens(head).join(' ');
-    const same=noteBlocks.filter(b=>b.isPerson&&NoteRules.noteNameTokens(b.header).join(' ')===name);
+    const same=noteBlocks.filter(b=>b.isPerson&&NoteRules.noteNameTokens(b.name||b.header).join(' ')===name);
     if(same.length) return {emp:same.length===1?same[0].emp||null:null,partial:false};
     return NoteRules.assignNoteBlocks([head],emps.map(e=>e.name))[0];
   };
   [...noteBlocks.filter(b=>b.isPerson),...noteBlocks.filter(b=>!b.isPerson)].forEach(block=>{
     const {isPerson,key}=block;
-    const {head,rest}=NoteRules.splitHeader(block.header);
-    const addOn=!isPerson&&rest&&!NoteRules.isShopRuleHeader(block.header)&&NoteRules.noteNameTokens(head).length>0;
-    const isAdvance=addOn&&NoteRules.isAdvanceLine(rest);
-    const shortName=block.header.split(/[0-9(]/)[0].trim()||block.header;
+    const title=block.name||block.header;           // Claude tách sẵn tên; đọc theo cú pháp thì tên ở đầu dòng
+    const {head,rest}=ai?{head:title,rest:''}:NoteRules.splitHeader(block.header);
+    const aiAdvance=!!ai&&!isPerson&&(block.prof.advLost.length>0||block.prof.items.some(i=>i.kind==='ung'));
+    const addOn=aiAdvance||(!isPerson&&rest&&!NoteRules.isShopRuleHeader(block.header)&&NoteRules.noteNameTokens(head).length>0);
+    const isAdvance=aiAdvance||(addOn&&NoteRules.isAdvanceLine(rest));
+    const shortName=title.split(/[0-9(]/)[0].trim()||title;
     let emp=null, partial=false;
     if(block.manual){
       emp=noteBlockMap[key]||null;
@@ -369,12 +382,12 @@ function matchNotesToEmployees(){
       if(r.cands.length){ noteMatchReport.ambiguous.push({noteName:shortName,header:block.header,cands:r.cands,key}); return; }
     } else {
       // Khối không có lương ("-Linh Nga xin nghỉ..."): chỉ nhận khi mở đầu bằng đủ họ tên
-      const r=matchEmpPrefix(block.header,emps);
+      const r=matchEmpPrefix(title,emps);
       if(addOn){ const o=addOnOwner(head); emp=o.emp; partial=o.partial; }
-      else if(r.full&&r.best.length===1&&(r.k>1||NoteRules.noteNameTokens(block.header).length===1)) emp=r.best[0].name;
+      else if(r.full&&r.best.length===1&&(r.k>1||NoteRules.noteNameTokens(title).length===1)) emp=r.best[0].name;
     }
     if(!emp){
-      if(isPerson||isAdvance) noteMatchReport.unmatched.push({noteName:shortName,header:block.header,key});
+      if(isPerson||isAdvance||ai) noteMatchReport.unmatched.push({noteName:shortName,header:block.header,key});
       else globalLines.push(...block.lines);         // quy tắc chung (thưởng lễ, ngày tính OT...)
       return;
     }
@@ -392,6 +405,11 @@ function matchNotesToEmployees(){
   [...new Set(noteBlocks.map(b=>b.emp).filter(Boolean))].forEach(emp=>{
     const own=noteBlocks.filter(b=>b.emp===emp), main=own.find(b=>b.isPerson);
     unusedBlocks.push(...own.filter(b=>b.isPerson&&b!==main));
+    if(ai){
+      empProfiles[emp]=NoteAi.mergeProfiles([...(main?[main]:[]),...own.filter(b=>!b.isPerson)].map(b=>b.prof));
+      empProfiles[emp].advLost.forEach(a=>advanceLost.push({who:emp,emp,...a}));
+      return;
+    }
     const lines=main?[...main.lines]:[];
     own.filter(b=>!b.isPerson).forEach(b=>{
       const {head,rest}=NoteRules.splitHeader(b.header);
@@ -403,12 +421,12 @@ function matchNotesToEmployees(){
     empProfiles[emp]=NoteRules.parseEmployeeNote(lines,payPeriod);
     empProfiles[emp].advLost.forEach(a=>advanceLost.push({who:emp,emp,...a}));
   });
-  globalRules=NoteRules.parseGlobalNote(globalLines,payPeriod);
+  globalRules=ai?ai.shop:NoteRules.parseGlobalNote(globalLines,payPeriod);
   unusedBlocks.forEach(b=>{
-    const p=NoteRules.parseEmployeeNote(b.lines,payPeriod);
+    const p=b.prof||NoteRules.parseEmployeeNote(b.lines,payPeriod);
     const why=b.emp?'nằm trong khối ghi chú thứ hai của người này':'ghi chú chưa gắn được vào nhân viên nào';
     [...p.items.filter(i=>i.kind==='ung'||i.kind==='no').map(i=>i.label),...p.advLost.filter(a=>!a.outside).map(a=>a.line)]
-      .forEach(line=>advanceLost.push({who:b.header.split(/[0-9(]/)[0].trim(),emp:b.emp||null,line,why}));
+      .forEach(line=>advanceLost.push({who:(b.name||b.header).split(/[0-9(]/)[0].trim(),emp:b.emp||null,line,why}));
   });
   globalRules.advLost.forEach(line=>advanceLost.push({who:'',emp:null,line,why:'không rõ của ai, hãy ghi ngay dưới dòng tên người đó'}));
   resolveLateList();
@@ -473,6 +491,7 @@ function setAlias(from,to){
 }
 
 function renderNotesReport(){
+  renderClaudePanel();
   const el=document.getElementById('notes-report'); if(!el) return;
   const st=document.getElementById('status-notes');
   if(st) st.textContent=notesFileName
@@ -613,13 +632,14 @@ function mergeCurrentInto(target){
 }
 
 function applyNotesText(text,fileName){
-  notesText=text; notesFileName=fileName||'';
+  notesText=text; notesFileName=fileName||''; aiNotes=null; resetClaudePreview();
   noteRawLines=parseNotesText(text);
   matchNotesToEmployees(); renderNotesReport(); calculate(); markDirty();
+  if(claudeKey()&&allEmployeesData.length) readNotesWithClaude();     // có key thì Claude đọc luôn, kế toán duyệt sau
 }
 
 function clearNotes(){
-  notesText=''; notesFileName=''; noteRawLines=[]; noteBlocks=[]; noteOrphans=[];
+  notesText=''; notesFileName=''; noteRawLines=[]; noteBlocks=[]; noteOrphans=[]; aiNotes=null; resetClaudePreview();
   matchNotesToEmployees(); renderNotesReport(); calculate(); markDirty();
 }
 
@@ -778,6 +798,7 @@ function processFiles(files, branch) {
     const hadData = branchRaw[branch].length > 0;
     const merged = BranchMerge.mergeBranch(branchRaw[branch], valid);
     branchRaw[branch] = merged.list;
+    resetClaudePreview();                            // chấm công đổi thì phần chênh lệch đang chờ duyệt không còn đúng
     updateZoneStatus(branch, failed, uploadMessages(merged, hadData));
     // Giữ đúng người đang xem, kể cả khi danh sách dài thêm
     const viewing = allEmployeesData[currentEmpIndex]?.empName;
@@ -2176,5 +2197,6 @@ async function exportAllInOne() {
 }
 
 // Chạy cuối file: khôi phục dữ liệu đã lưu sẽ tính lương ngay, nên mọi hằng số phải được khai báo xong
+renderClaudePanel();
 initOverviewSort();
 initLocal();

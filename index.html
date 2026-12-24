@@ -199,6 +199,7 @@
         <div><button class="exp-btn" style="font-size:11px" onclick="clearNotes()">🗑 Xoá ghi chú</button></div>
       </div>
     </div>
+    <div id="claude-panel" style="margin:10px 0;padding:12px 14px;background:var(--surface2);border:1px solid var(--border);border-radius:8px"></div>
     <div class="db-row" style="align-items:stretch;margin-top:10px">
       <div class="drop-zone" id="drop-kitchen" style="flex:1;min-width:220px">
         <input type="file" id="file-kitchen" accept=".xlsx,.xls" aria-label="Tải file phạt trễ của bếp">
@@ -297,7 +298,9 @@
 </div>
 
 <script src="js/note-rules.js"></script>
+<script src="js/note-ai.js"></script>
 <script src="js/shift-rules.js"></script>
+<script src="js/claude-note.js"></script>
 <script src="js/overview-sort.js"></script>
 <script src="js/branch-folder.js"></script>
 <script src="js/branch-merge.js"></script>
