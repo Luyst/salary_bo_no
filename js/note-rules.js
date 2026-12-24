@@ -218,18 +218,45 @@ function parseHeader(header){
   return out;
 }
 
+function vnd(n){ return String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g,'.')+'đ'; }
+function hhmm(m){ return Math.floor(m/60)+'h'+(m%60?String(m%60).padStart(2,'0'):''); }
+// App lấy được gì từ dòng tiêu đề, và phần nào trong đó app không dùng tới
+function headerEffects(header,prof){
+  const out=[], head=splitHeader(header).head;
+  if(prof.hourlyRate) out.push([`Lương theo giờ ${vnd(prof.hourlyRate)}`,'ok']);
+  else if(prof.monthWage) out.push([`Lương tháng ${vnd(prof.monthWage)}`,'ok']);
+  if(prof.allowance) out.push([prof.noMeal?'Lương đã gồm ăn, không cộng tiền ăn':`Tiền ăn ${vnd(prof.allowance)}/tháng, tính theo ngày làm`,'ok']);
+  else if(prof.noMeal) out.push(['Lương đã gồm ăn, không cộng tiền ăn','ok']);
+  if(prof.role) out.push([prof.role==='lam_banh'?'Tính theo cách của bếp':'Tính theo cách của bán hàng','ok']);
+  if(prof.fulltime) out.push(['Fulltime','ok']);
+  if(prof.dayStart!=null) out.push([`Giờ làm ${hhmm(prof.dayStart)} đến ${hhmm(prof.dayEnd)}`,'ok',]);
+  if(prof.excuseAll) out.push(['Xin trễ cả kỳ: không phạt 3k/phút','ok']);
+  const rest=(head.match(/\([^)]*\)/g)||[]).filter(x=>{
+    const n=normVn(x);
+    return n&&!/^\d{1,2}h(?:\d{2})? \d{1,2}h(?:\d{2})?$/.test(n)&&!/^(?:ban hang|bep|rep ib|xin tre|xt|fulltime|full time)$/.test(n);
+  });
+  if(rest.length) out.push([`Chỉ để xem, app không dùng: ${rest.join(' ')}`,'info']);
+  return out;
+}
+
 // ── Toàn bộ khối ghi chú của một nhân viên ──
 function parseEmployeeNote(lines, period){
-  const prof={items:[],perShift:[],excuseDates:[],otDates:[],unparsed:[],info:[],advLost:[]};
+  const prof={items:[],perShift:[],excuseDates:[],otDates:[],unparsed:[],info:[],advLost:[],trace:[]};
   if(!lines||!lines.length) return prof;
   lines=lines.map(l=>String(l||'').normalize('NFC'));
   Object.assign(prof,parseHeader(lines[0]));
+  // trace: từng dòng gốc và việc app làm với dòng đó, để hiện cho kế toán xem.
+  // lv: ok = có tính · info = chỉ ghi nhớ · warn = không tính vì ngoài kỳ · bad = không hiểu, chưa tính gì
+  const said=[]; const say=(src,does,lv='ok',more)=>{ const t={src,does,lv,...more}; said.push(t); return t; };
+  let loanSaid=null; const paidSaid=[];
+  headerEffects(lines[0],prof).forEach(([does,lv])=>say(0,does,lv));
   const loan={principal:0,monthly:0,paid:0,label:''};
   // phần sau lương/giờ ở dòng tiêu đề cũng có thể là quy tắc, xử lý như một dòng
   const header=splitHeader(lines[0]);
   const headerRest=header.head.replace(/^[^\d]*\d{3,5}(\s*\+\s*\d{2,4})?/,'').replace(/\([^)]*\)/g,' ').trim();
   const body=[headerRest,header.rest,...lines.slice(1)];
   body.forEach((raw,idx)=>{
+    const src=Math.max(0,idx-1);
     raw=canonMoney(raw).trim();
     if(!raw) return;
     // một dòng có thể chứa nhiều ý ngăn cách bằng dấu phẩy ("giữ 1000k,sau 17h x1,sau 18h x2")
@@ -247,83 +274,100 @@ function parseEmployeeNote(lines, period){
       const dms=date?dayMsOf(date,period):null;
       const money=moneyMatch(line);
       const amt=money?money.amount:0;
-      const used=()=>{};
+      const used=(does,lv,more)=>{ say(src,does,lv,more); };
+      const lost=(why='app không hiểu dòng này, chưa tính gì')=>{ prof.unparsed.push(line); say(src,`“${line}”: ${why}`,'bad'); };
+      const period0=period?`${dateStrOfMs(period.start).slice(0,5)} đến ${dateStrOfMs(period.end).slice(0,5)}`:'';
+      const outside=`“${line}”: ngày nằm ngoài kỳ lương ${period0}, không tính`;
       if(/\bsau\s*\d+h\b/.test(n)){
         const x1=n.match(/sau\s*(\d+)h\s*x\s*1/); if(x1) prof.otFromHour=+x1[1];
         if(/x\s*2/.test(n)) prof.otX2=true;
         else if(x1&&prof.otX2===undefined) prof.otX2=false;
-        return used();
+        const x2=/x\s*2/.test(n);
+        if(!x1&&!x2) return lost('không thấy x1 hay x2, chưa tính gì');
+        return used([x1?'Giờ tăng ca đầu tiên tính x1':'',x2?'Tăng ca từ giờ thứ hai tính x2':''].filter(Boolean).join(', '),'ok',{kitchenOnly:true});
       }
-      if(/\bbhxh\b/.test(n)){ prof.bhxh=amt||512000; return used(); }
+      if(/\bbhxh\b/.test(n)){ prof.bhxh=amt||512000; return used(`Trừ BHXH ${vnd(prof.bhxh)}`); }
       if(/^(da\s+)?tra\s+\d/.test(n)){            // "đã trả 1000k(25/9)" — tiền đã trả nợ
         if(dms!=null&&period&&dms<period.start) loan.paid+=amt;
         else if(dms!=null&&inPeriod(dms,period)) loan.paidInPeriod=(loan.paidInPeriod||0)+amt;
-        return used();
+        paidSaid.push(say(src,!amt||dms==null?`“${line}”: thiếu số tiền hoặc ngày trả, chưa tính gì`
+          :period&&dms<period.start?`Đã trả nợ ${vnd(amt)}, trừ vào số còn nợ`
+          :`Ngày trả không nằm trước kỳ này, không làm đổi khoản trừ nợ tháng này`,!amt||dms==null?'bad':'info'));
+        return;
       }
       if(/\bmuon\b/.test(n)){
         const all=[...bareToK(line).matchAll(new RegExp(MONEY_RE,'gi'))];
         if(all[0]) loan.principal=moneyOf(all[0][1],all[0][2]);
         if(all[1]) loan.monthly=moneyOf(all[1][1],all[1][2]);
         loan.label=line;
-        if(!all[0]) prof.unparsed.push(line);
-        else if(!all[1]) prof.advLost.push({line,why:'không ghi mỗi tháng trừ bao nhiêu'});
-        return used();
+        if(!all[0]) return lost();
+        if(!all[1]){ prof.advLost.push({line,why:'không ghi mỗi tháng trừ bao nhiêu'}); return used(`“${line}”: không ghi mỗi tháng trừ bao nhiêu, chưa trừ`,'bad',{adv:true}); }
+        loanSaid=say(src,'');
+        return;
       }
       if(isAdvanceLine(line)){
         const adv=parseAdvance(line);
-        if(adv.why) prof.advLost.push({line,why:adv.why});
+        if(adv.why){ prof.advLost.push({line,why:adv.why}); used(`“${line}”: ${adv.why}, chưa trừ`,'bad',{adv:true}); }
         else adv.items.forEach(a=>{
           const ms=a.date?dayMsOf(a.date,period):null;
-          if(ms==null||inPeriod(ms,period)) prof.items.push({kind:'ung',label:a.label,amount:-a.amount,date:a.date});
-          else prof.advLost.push({line:a.label,outside:true,why:`ngày nằm ngoài kỳ lương ${dateStrOfMs(period.start).slice(0,5)} đến ${dateStrOfMs(period.end).slice(0,5)}`});
+          if(ms==null||inPeriod(ms,period)){ prof.items.push({kind:'ung',label:a.label,amount:-a.amount,date:a.date}); used(`Trừ ứng lương ${vnd(a.amount)}${a.date?` (ngày ${a.date})`:''}`); return; }
+          used(`Ứng ${vnd(a.amount)} ngày ${a.date}: ngoài kỳ lương ${period0}, không trừ`,'warn');
+          prof.advLost.push({line:a.label,outside:true,why:`ngày nằm ngoài kỳ lương ${dateStrOfMs(period.start).slice(0,5)} đến ${dateStrOfMs(period.end).slice(0,5)}`});
         });
-        return used();
+        return;
       }
-      if(/\b(giu|coc)\b/.test(n)){ prof.info.push(line); return used(); }
+      if(/\b(giu|coc)\b/.test(n)){ prof.info.push(line); return used('Tiền cọc: chỉ ghi nhớ, không cộng trừ vào lương','info'); }
       if(/\bthu viec\b/.test(n)){
         // "thử việc 2/11-3/11" → các ngày này trả nửa lương ngày + tiền ăn
         const r=line.match(/(\d{1,2}\/\d{1,2})\s*[-–]\s*(\d{1,2}\/\d{1,2})/);
         const a=r?dayMsOf(r[1],period):(dms!=null?dms:null), b=r?dayMsOf(r[2],period):a;
-        if(a!=null&&b!=null){ prof.trial={from:a,to:b,label:line}; return used(); }
-        prof.unparsed.push(line); return used();
+        if(a!=null&&b!=null){ prof.trial={from:a,to:b,label:line}; return used(`Thử việc ${dateStrOfMs(a).slice(0,5)}${b!==a?` đến ${dateStrOfMs(b).slice(0,5)}`:''}: trả nửa lương ngày`); }
+        return lost('không thấy ngày thử việc, chưa tính gì');
       }
       if(/\bxin\s*tre\b/.test(n)){
         if(dates.length) dates.forEach(d=>{ const ms=dayMsOf(d,period); if(inPeriod(ms,period)) prof.excuseDates.push(dateStrOfMs(ms)); });
-        else prof.excuseAll=true;
-        return used();
+        else{ prof.excuseAll=true; return used('Xin trễ cả kỳ: không phạt 3k/phút'); }
+        const ok=dates.filter(d=>inPeriod(dayMsOf(d,period),period));
+        return ok.length?used(`Xin trễ ngày ${ok.join(', ')}: không phạt 3k/phút`):used(outside,'warn');
       }
       if(/\btinh them gio\b/.test(n)){
         dates.forEach(d=>{ const ms=dayMsOf(d,period); if(inPeriod(ms,period)) prof.otDates.push(dateStrOfMs(ms)); });
-        return used();
+        if(!dates.length) return lost('không ghi ngày, chưa tính thêm giờ');
+        const ok=dates.filter(d=>inPeriod(dayMsOf(d,period),period));
+        return ok.length?used(`Tính thêm giờ ngày ${ok.join(', ')}`):used(outside,'warn');
       }
       const rule=idx===0?null:parsePerShift(line);
       if(rule){                                    // "thưởng mỗi ca 20k": nhân theo số ca của chính người này
-        if(rule.limited){ prof.unparsed.push(line); return; }
+        if(rule.limited) return lost('có điều kiện app chưa tính được, chưa cộng');
         prof.perShift.push({...rule,dates:dates.length?bonusDates(line,period):null});
-        return used();
+        return used(`Thưởng ${vnd(rule.amount)} mỗi ${rule.unit==='ca'?'ca':'ngày'}${dates.length?` (ngày ${dates.join(', ')})`:', mọi ngày trong kỳ'}`);
       }
-      if(/\bnvsx\b/.test(n)&&amt){ prof.items.push({kind:'thuong',label:line,amount:amt,date:inPeriod(dms,period)?date:null}); return used(); }
+      if(/\bnvsx\b/.test(n)&&amt){ prof.items.push({kind:'thuong',label:line,amount:amt,date:inPeriod(dms,period)?date:null}); return used(`Cộng NVSX ${vnd(amt)}`); }
       if(/\bthuong\b/.test(n)&&amt&&(/\+/.test(line)||!(/-\s*\d/.test(line)||/\btru\b|\bphat\b/.test(n)))){
         if(dms==null||inPeriod(dms,period)) prof.items.push({kind:'thuong',label:line,amount:amt,date});
-        return used();
+        else return used(outside,'warn');
+        return used(`Cộng thưởng ${vnd(amt)}${date?` (ngày ${date})`:''}`);
       }
       if(amt&&(/-\s*\d/.test(line)||/\btru\b|\bphat\b/.test(n))){
         if(dms==null||inPeriod(dms,period)) prof.items.push({kind:'tru',label:line,amount:-amt,date});
-        else prof.info.push(line+' (ngoài kỳ lương)');
-        return used();
+        else{ prof.info.push(line+' (ngoài kỳ lương)'); return used(outside,'warn'); }
+        return used(`Trừ ${vnd(amt)}${date?` (ngày ${date})`:''}`);
       }
       if(idx===0) return;                          // phần thừa của dòng tiêu đề (vd "bán hàng")
-      prof.unparsed.push(line);
+      lost();
     });
   });
   if(loan.principal&&loan.monthly){
     const left=loan.principal-loan.paid;
     const due=Math.min(loan.monthly,Math.max(0,left));
     if(due>0) prof.items.push({kind:'no',label:`Trả nợ (${loan.label})`,amount:-due});
+    if(loanSaid) loanSaid.does=due>0?`Trừ nợ tháng này ${vnd(due)} (mượn ${vnd(loan.principal)}, trước kỳ này đã trả ${vnd(loan.paid)})`:'Đã trả hết nợ, không trừ nữa';
   }
   if(prof.role==='lam_banh'&&prof.dayStart==null&&prof.otFromHour){
     prof.dayEnd=prof.otFromHour*60; prof.dayStart=prof.dayEnd-10*60;
   }
+  if(!loan.principal) paidSaid.forEach(t=>{ if(t.lv!=='bad'){ t.lv='bad'; t.does='Có dòng trả nợ nhưng không thấy dòng mượn bao nhiêu, chưa tính gì'; } });
+  prof.trace=lines.map((line,k)=>({line:line.trim(),does:said.filter(t=>t.src===k)})).filter(t=>t.line);
   return prof;
 }
 
