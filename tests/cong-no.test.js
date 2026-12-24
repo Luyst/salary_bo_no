@@ -22,7 +22,8 @@ function data({fee=20000,close=280000}={}){
   };
 }
 function run(opt){
-  const d=data(opt), recs=Object.keys(d).map(n=>{const r=P.parseSheet(n,d[n]); assert.ok(r,n); return {...r,file:'thử.xlsx',sheet:n};});
+  const d=data(opt); if(opt&&opt.them) d['Sổ nhật ký chung_ABC'].push(opt.them);
+  const recs=Object.keys(d).map(n=>{const r=P.parseSheet(n,d[n]); assert.ok(r,n); return {...r,file:'thử.xlsx',sheet:n};});
   const m=R.build(recs,{tabMap:{}});
   return R.reconcile(m,'2030-03',{assign:{},wallet:{},extraOn:{},extraOff:{}});
 }
@@ -46,4 +47,10 @@ test('file xuất ra tính lệch bằng công thức và có ghi chú',()=>{
   const wb=X.build(XLSX,run({fee:25000,close:275000}),'2030-03',{notes:{'90000001|2030-03':{t:'đã báo',ok:true}}});
   const w=wb.Sheets['Tổng hợp'];
   assert.equal(w.G4.f,'D4+E4-F4'); assert.equal(w.G4.v,5000); assert.equal(w.K4.v,'đã báo'); assert.equal(w.J4.v,'Đã xem');
+});
+test('nhà cung cấp đã cấn trừ trong file công nợ thì không trừ thêm lần nữa',()=>{
+  const them=['2030-03-31','VC1','9','Phí vận chuyển','Phí vận chuyển','331','6417',0,5000,'SPX','CÔNG TY SPX EXPRESS'];
+  const daTru=run({close:275000,them})[0].shops[0], chuaTru=run({close:280000,them})[0].shops[0];
+  assert.equal(daTru.ledgerBal,275000); assert.equal(daTru.balance.length,1); assert.match(daTru.notes.map(n=>n.t).join(),/không trừ thêm/);
+  assert.equal(chuaTru.ledgerBal,275000); assert.equal(chuaTru.balance.length,2);
 });

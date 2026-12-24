@@ -205,7 +205,8 @@
           for (const x of agg.values()) if (x.v) put(x.o, x);
         } else {
           for (const r of rows) if (r.close) put(ownerOf(r, ps, assign, e), { code: r.code, name: r.name, acc: r.acc, v: r.close, src: 'File công nợ' });
-          for (const x of missing) {
+          // Tổng hai nơi khớp: file công nợ đã cấn trừ các khoản này rồi, tính thêm là trừ hai lần
+          if (state !== 'same') for (const x of missing) {
             const k = e.id + '|' + x.code, auto = state === 'missing', on = auto ? !extraOff[k] : !!extraOn[k];
             const item = { code: x.code, name: x.name, acc: x.acc, v: x.v, src: 'Sổ nhật ký chung, file công nợ không có', optional: true, on };
             put(ownerOf(x, ps, assign, e), item);
@@ -218,6 +219,7 @@
           if (state === 'differ') res.notes.push({ lv: 'warn', t: `File công nợ và Sổ nhật ký chung lệch nhau ${fmt(gap)} ở nhóm ${PLAT[plat]}. Có thể hai file xuất ở hai thời điểm khác nhau.` });
           if (state === 'missing' && !canSplit) res.notes.push({ lv: 'info', t: `File công nợ thiếu ${missing.map(x => x.name).join(', ')} (${fmt(-gap)}). Đã lấy thêm từ Sổ nhật ký chung.` });
           if (state === 'missing' && canSplit) res.notes.push({ lv: 'info', t: `File công nợ thiếu ${missing.map(x => x.name).join(', ')} (${fmt(-gap)} của cả nhóm ${PLAT[plat]}). Đã lấy thêm từ Sổ nhật ký chung và chia theo mã gian hàng.` });
+          if (!canSplit && state === 'same' && missing.length) res.notes.push({ lv: 'info', t: `${missing.map(x => x.name).join(', ')} còn ${fmt(M)} trên Sổ nhật ký chung nhưng file công nợ đã cấn trừ vào số dư shop (tổng hai nơi khớp nhau), nên không trừ thêm lần nữa.` });
           if (canSplit && state === 'same') res.notes.push({ lv: 'info', t: 'Tổng của nhóm khớp file công nợ. Phần của từng shop chia theo mã gian hàng ghi trong Sổ nhật ký chung.' });
           if (state === 'unknown' && g && missing.length) res.notes.push({ lv: 'warn', t: 'Sổ nhật ký chung không bắt đầu từ tháng 1 nên chưa kiểm được file công nợ có thiếu đối tượng nào không. Xem các dòng chưa tính bên dưới.' });
           ent.shops.push(res);
